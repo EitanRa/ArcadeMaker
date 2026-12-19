@@ -172,10 +172,15 @@ public partial class Interpreter
                     Dictionary<string, IReadingOperation> decs = [];
                     while (true)
                     {
-                        string name = ReadWord().Text;
-                        ValidateLocalNameLegallity(name, vs);
+                        string? name = ReadWord()?.Text;
+                        ValidateLocalNameLegallity(name, vs, errLocMark: word);
+                        if (name is null)
+                        {
+                            operation = Operation.Error;
+                            goto GetOutOfCaseVarDec;
+                        }
                         var next = Spoiler();
-                        IReadingOperation val = null;
+                        IReadingOperation? val = null;
                         if (next is SetSymbolSpan)
                         {
                             ReadSpan();
@@ -203,6 +208,7 @@ public partial class Interpreter
                     }
 
                     operation = new VariablesDeclaration(vars);
+                GetOutOfCaseVarDec:;
                 }
                 else if (word is PrintWordSpan)
                 {

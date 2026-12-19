@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Reflection;
 using Exp.Converting;
@@ -21,7 +22,7 @@ namespace Exp
         string Name { get; }
     }
 
-    interface INamedValue
+    public interface INamedValue
     {
         string Name { get; }
         bool Private { get; }
@@ -154,6 +155,7 @@ namespace Exp
         internal List<ExternClassDefSpan> externs = [];
 
         public readonly List<IDefination> definations = [];
+        public IDefination? GetDef(string? ns, string name) => GetDef<IDefination>(ns, name);
         public T? GetDef<T>(string? ns, string name) where T : class, IDefination => GetDef<T>(ns, name, out var _);
         public T? GetDef<T>(string? ns, string name, out IDefination? def) where T : class, IDefination
         {
@@ -172,7 +174,7 @@ namespace Exp
 
         internal event EventHandler CollectDefsCompleted;
         internal bool CollectedDefs { get; private set; } = false;
-        internal HashSet<string> AllNamespaces { get; } = [];
+        public HashSet<string> AllNamespaces { get; } = [];
 
         /// <summary>
         /// The document to run.
@@ -953,7 +955,7 @@ namespace Exp
 
         public bool ValidateLocalNameLegallity(string? name, IVarSystem vs, int args = -1, ILocatableSourceMark? errLocMark = null)
         {
-            if (!ValidateDefNameLegallity(null, name))
+            if (!ValidateDefNameLegallity(null, name, args, errLocMark))
                 return false;
 
             // validate in given VS

@@ -14,11 +14,11 @@ namespace ArcadeMaker.IDE
 {
     public partial class SpansTextBox2 : UserControl
     {
-        private readonly List<Exp.Spans.TextSpan> OldSpans = new List<Exp.Spans.TextSpan>();
-        public readonly List<Exp.Spans.TextSpan> Spans = new List<Exp.Spans.TextSpan>();
-        public readonly List<char> CharAlerts = new List<char>();
+        private readonly List<Exp.Spans.TextSpan> OldSpans = [];
+        public readonly List<Exp.Spans.TextSpan> Spans = [];
+        public readonly List<char> CharAlerts = [];
 
-        private Font _font = new Font("Consolas", 9.5F);
+        private Font _font = new("Consolas", 9.5F);
         private float _scrollX;
         private int _selectionStart = 0, _selectionLength = 0;
         private Color _selectionColor = Color.White;
@@ -31,14 +31,21 @@ namespace ArcadeMaker.IDE
             get => Font.Size * Font.FontFamily.GetLineSpacing(FontStyle.Regular) / Font.FontFamily.GetEmHeight(FontStyle.Regular) + 2;
         }
 
-        public string Text
+        public new string Text
         {
             get
             {
-                string text = "";
-                for (int span = 0; span < Spans.Count; span++)
-                    text += Spans[span].text;
-                return text;
+                char[] text = new char[Spans.Sum(s => s.text.Length)];
+                int total = 0;
+                foreach (var span in Spans)
+                {
+                    string spanText = span.text;
+                    for (int i = 0; i < spanText.Length; i++)
+                        text[total + i] = spanText[i];
+                    total += spanText.Length;
+                }
+
+                return new string(text);
             }
         }
 
@@ -887,7 +894,7 @@ namespace ArcadeMaker.IDE
                     InsertText(TabSpace);
             }
 
-            if (e.KeyChar != KeyEscape && insertTheChar)
+            if (e.KeyChar is not KeyEscape and not '\r' && insertTheChar)
                 InsertText(e.KeyChar.ToString());
         }
 
@@ -1584,16 +1591,16 @@ namespace ArcadeMaker.IDE
         }
 
         private int suggestionSpanStart, suggestionSpanEnd;
-        public void ShowSuggestions(SpansTextBox2Suggestion[] suggestions, int start, int end)
+        internal void ShowSuggestions(AutoCompleteSuggestion[] suggestions, int start, int end)
         {
             completionBox.Items.Clear();
 
-            SpansTextBox2Suggestion matchSug = null;
+            int matchSugIndex = -1;
             if (end > start)
             {
                 string span = TextRange(start, end - 1);
-                Array.Sort(suggestions, new SuggestionsSorter(span));
-                matchSug = suggestions.Find(s => s.DisplayText.Equals(span, StringComparison.CurrentCultureIgnoreCase));
+                //Array.Sort(suggestions, new SuggestionsSorter(span));
+                matchSugIndex = Array.FindIndex(suggestions, s => s.DisplayText.Equals(span, StringComparison.CurrentCultureIgnoreCase));
             }
             completionBox.Items.AddRange(suggestions);
 
@@ -1607,10 +1614,10 @@ namespace ArcadeMaker.IDE
                 loc.Y -= (completionBox.Size.Height - DisplayRectangle.Height) + (int)LineSpacing;
             completionBox.Location = loc;
 
-            if (matchSug == null)
-                completionBox.SelectedIndex = suggestions.Any() ? 0 : -1;
+            if (matchSugIndex < 0)
+                completionBox.SelectedIndex = suggestions.Length != 0 ? 0 : -1;
             else
-                completionBox.SelectedItem = matchSug;
+                completionBox.SelectedIndex = matchSugIndex;
 
             suggestionSpanStart = start;
             suggestionSpanEnd = end;
@@ -1618,7 +1625,7 @@ namespace ArcadeMaker.IDE
 
         private void SelectSuggestion()
         {
-            if (completionBox.SelectedItem is SpansTextBox2Suggestion sug && completionBox.Visible)
+            if (completionBox.SelectedItem is AutoCompleteSuggestion sug && completionBox.Visible)
             {
                 // find current span
                 //bool inserted = false;
@@ -1642,19 +1649,28 @@ namespace ArcadeMaker.IDE
                 //    SelectionStart += sug.Text.Length;
                 //}
 
-                string oldText = this.Text;
-                Spans.Clear();
-                // the Math.Min(..) in the following line was added in 30/07/26 due to an ArgumentOutOfRangeException thrown here
-                string newText = oldText.Insert(Math.Min(suggestionSpanEnd, oldText.Length), sug.Text).Remove(suggestionSpanStart, suggestionSpanEnd - suggestionSpanStart);
-                Spans.Add(new Exp.Spans.TextSpan(SelectionStart /* probably wrong */) { text = newText });
-                SelectionStart += newText.Length - oldText.Length;
+                try
+                {
+                    HideSuggestions();
+                    string oldText = this.Text;
+                    Spans.Clear();
+                    int insertionIndex = Math.Min(suggestionSpanEnd, oldText.Length);
+                    Debug.Assert(insertionIndex >= 0);
+                    string newText = oldText.Insert(insertionIndex, sug.Text).Remove(suggestionSpanStart, suggestionSpanEnd - suggestionSpanStart);
+                    Spans.Add(new Exp.Spans.TextSpan(SelectionStart /* probably wrong */) { text = newText });
+                    //SelectionStart += Math.Max(0, newText.Length - oldText.Length - 1);
+                    SelectionStart = Math.Max(0, insertionIndex + sug.Text.Length - (suggestionSpanEnd - suggestionSpanStart));
+                    SetSpans();
+                    TextChanged?.Invoke(this, new SpansTextBox2TextChangedEventArgs(suggestionSpanEnd > suggestionSpanStart ? TextChangedKind.Replace : TextChangedKind.Insert, true));
 
-                SetSpans();
-                TextChanged?.Invoke(this, new SpansTextBox2TextChangedEventArgs(suggestionSpanEnd > suggestionSpanStart ? TextChangedKind.Replace : TextChangedKind.Insert, true));
-
-                //Invalidate(); [needed?]
-                completionBox.Visible = false;
-                Focus();
+                    //Invalidate(); [needed?]
+                    Focus();
+                }
+                catch (System.Exception ex)
+                {
+                    _ = ex;
+                    Debug.Assert(false);
+                }
             }
         }
 
@@ -1730,14 +1746,16 @@ namespace ArcadeMaker.IDE
                 paramToolTip.Hide(this);
         }
 
-        public event EventHandler<CompletionItemInfoEventArgs> OnCompletionItemShowInfo;
+        internal event EventHandler<CompletionItemInfoEventArgs> OnCompletionItemShowInfo;
         private void ShowCompletionItemInfo()
         {
+            if (completionBox.SelectedItem is not AutoCompleteSuggestion item)
+                return;
+
             toolTipText = null;
             completionToolTip.Hide(this);
 
-            var item = completionBox.SelectedItem as SpansTextBox2Suggestion;
-            var ea = new CompletionItemInfoEventArgs(item?.Description, item);
+            var ea = new CompletionItemInfoEventArgs(item.Description, item);
             OnCompletionItemShowInfo?.Invoke(this, ea);
             if (ea.Text != null)
             {
@@ -1859,20 +1877,20 @@ namespace ArcadeMaker.IDE
         private void completionBox_DrawItem(object sender, DrawItemEventArgs e)
         {
             if (e.Index < 0) return; // must!
-            var sug = (SpansTextBox2Suggestion)completionBox.Items[e.Index];
+            var sug = (AutoCompleteSuggestion)completionBox.Items[e.Index];
 
             e.DrawBackground();
 
             using Pen pen = new(CompletionColor);
-            using Pen typeLblPen = new(sug.TypeLabelColor);
+            using Pen typeLblPen = new(sug.LabelColor);
 
             // draw item text
-            float typeLblWidth = e.Graphics.MeasureString(sug.Type, completionBox.Font).Width;
+            float typeLblWidth = e.Graphics.MeasureString(sug.Label, completionBox.Font).Width;
             e.Graphics.DrawString(sug.DisplayText, completionBox.Font, pen.Brush, e.Bounds with { Width = e.Bounds.Width - (int)typeLblWidth - 5 }, new() { Trimming = StringTrimming.EllipsisCharacter });
 
             // draw item type label
             float lblX = e.Bounds.Width - typeLblWidth;
-            e.Graphics.DrawString(sug.Type, completionBox.Font, typeLblPen.Brush, lblX, e.Bounds.Y);
+            e.Graphics.DrawString(sug.Label, completionBox.Font, typeLblPen.Brush, lblX, e.Bounds.Y);
         }
     }
 
@@ -1909,23 +1927,30 @@ namespace ArcadeMaker.IDE
         }
     }
 
-    public class SpansTextBox2Suggestion : IComparable<SpansTextBox2Suggestion>
+    internal class AutoCompleteSuggestion : IComparable<AutoCompleteSuggestion>
     {
-        public string DisplayText { get; set; }
-        public string Text { get; set; }
-        public string? Description { get; set; }
-        public Color TypeLabelColor { get; set; }
-        public string Type { get; set; } = "";
+        public static class Colors
+        {
+            public static Color Func  => Color.LightPink;
+            public static Color Prop  => Color.Brown;
+            public static Color Class => Color.LightGreen;
+        }
 
-        public SpansTextBox2Suggestion(string type, string displayText, string? text = null)
+        public string DisplayText { get; init; }
+        public string Text { get; init; }
+        public string? Description { get; init; }
+        public Color LabelColor { get; init; }
+        public string Label { get; init; } = "";
+
+        public AutoCompleteSuggestion(string type, string displayText, string? text = null)
         {
             text ??= displayText;
             this.DisplayText = displayText;
             this.Text = text;
-            this.Type = type;
+            this.Label = type;
         }
 
-        public SpansTextBox2Suggestion(Core.ExpSrc.ExternEngineItem expItem)
+        public AutoCompleteSuggestion(Core.ExpSrc.ExternEngineItem expItem)
         {
             DisplayText = expItem.Name;
             Text = expItem.Name;
@@ -1933,8 +1958,8 @@ namespace ArcadeMaker.IDE
 
             if (expItem is ExternEngineFunc func)
             {
-                Type = "function";
-                TypeLabelColor = Color.DeepPink;
+                Label = "function";
+                LabelColor = Color.DeepPink;
 
                 // add parameters info
                 DisplayText += $"({string.Join(", ", func.Params.Map(p => (p.Optional ? "[" : "") + p.Name + (p.Nullable ? "?" : "") + (p.Optional ? "]" : "")))})";
@@ -1943,12 +1968,12 @@ namespace ArcadeMaker.IDE
             }
             else if (expItem is ExternEngineProperty)
             {
-                Type = "property";
-                TypeLabelColor = Color.IndianRed;
+                Label = "property";
+                LabelColor = Color.IndianRed;
             }
         }
 
-        public int CompareTo(SpansTextBox2Suggestion? other) => string.Compare(DisplayText, other?.DisplayText);
+        public int CompareTo(AutoCompleteSuggestion other) => string.Compare(DisplayText, other.DisplayText);
 
         public override string ToString()
         {
@@ -1956,10 +1981,10 @@ namespace ArcadeMaker.IDE
         }
     }
 
-    public class SuggestionsSorter : IComparer<SpansTextBox2Suggestion>
+    internal class SuggestionsSorter : IComparer<AutoCompleteSuggestion>
     {
         public string Span { get; set; }
-        public int Compare(SpansTextBox2Suggestion a, SpansTextBox2Suggestion b)
+        public int Compare(AutoCompleteSuggestion a, AutoCompleteSuggestion b)
         {
             if (Span == "" || Span == null)
                 return 0;
@@ -1979,15 +2004,15 @@ namespace ArcadeMaker.IDE
         }
     }
 
-    public class CompletionItemInfoEventArgs : EventArgs
+    internal class CompletionItemInfoEventArgs : EventArgs
     {
-        public CompletionItemInfoEventArgs(string text, SpansTextBox2Suggestion item)
+        public CompletionItemInfoEventArgs(string? text, AutoCompleteSuggestion item)
         {
             Text = text;
             Item = item;
         }
 
-        public string Text { get; set; }
-        public SpansTextBox2Suggestion Item { get; set; }
+        public string? Text { get; set; }
+        public AutoCompleteSuggestion Item { get; set; }
     }
 }

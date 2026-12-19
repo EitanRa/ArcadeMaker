@@ -65,7 +65,9 @@ internal static class Debug
                 return new RoomModel(r.name, "", 0, 0, default, new([.. roomInsts]));
             }));
 
+            Interpreter.ParseDocumentationComments = true; // TODO: delete this one day (we use it for auto-completion items descriptions)
             GameRunner = new(futileGame, removeEmptyEvents: false, (extraGameObject_class, extraGameObject.doc));
+            Interpreter.ParseDocumentationComments = false;
 
             // catch errors in event scripts
             futileGame.Objects.ForEach(model =>

@@ -134,15 +134,20 @@ public static class Extensions
             hs.Add(x);
     }
 
+    /// <summary>
+    /// Streams the values from <paramref name="collection"/> one by one, and
+    /// then streams the values from <paramref name="range"/> one by one.
+    /// </summary>
     public static IEnumerable<T> AppendRange<T>(this IEnumerable<T> collection, IEnumerable<T> range)
     {
         ArgumentNullException.ThrowIfNull(collection);
         ArgumentNullException.ThrowIfNull(range);
 
-        foreach (var x in range)
-            collection = collection.Append(x);
+        foreach (T x in collection)
+            yield return x;
 
-        return collection;
+        foreach (T x in range)
+            yield return x;
     }
 
     public static void ForEach<T>(this IEnumerable<T> collection, Action<T> action)

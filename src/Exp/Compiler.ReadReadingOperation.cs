@@ -494,7 +494,7 @@ public partial class Interpreter
             {
                 ReadSpan();
                 nsSpec = name;
-                name = ReadWord().FullText;
+                name = ReadWord()?.FullText ?? "<<missing-name>>";
             }
 
             // check if it's an extern invocation

@@ -198,7 +198,7 @@ class UsingWordSpan : WordSpan, IKeyword
     internal override string FullText => $"{Keyword} {Namespace}";
 }
 
-class ExternClassDefSpan : WordSpan, IDefination, IKeyword, IExpItem
+public class ExternClassDefSpan : WordSpan, IDefination, IKeyword, IExpItem
 {
     public static string Keyword => "extern";
     public static string ItemName { get; } = "extern class";
@@ -210,12 +210,14 @@ class ExternClassDefSpan : WordSpan, IDefination, IKeyword, IExpItem
     internal ConstructorInfo[] Constructors { get; }
     internal PropertyInfo[] Props { get; }
     public bool IsEnum { get; }
+    public bool IsInterface { get; }
     public Dictionary<string, IValue> EnumValues { get; } = [];
     internal ExternClassDefSpan(string refName, Type type) : base(Keyword)
     {
         this.RefName = refName;
         this.Type = type;
         this.IsEnum = type.IsEnum;
+        this.IsInterface = type.IsInterface;
 
         if (IsEnum)
         {
@@ -310,7 +312,8 @@ class TypeOfSpan : WordSpan
 
 public class NamespaceSpecificationSpan : WordSpan, ISymbol
 {
-    public static string Symbol { get; } = "::";
+    public const string Symbol_Const = "::";
+    public static string Symbol => Symbol_Const;
     internal NamespaceSpecificationSpan() : base(Symbol) { }
 }
 
@@ -1648,7 +1651,7 @@ class EnumValueSpan : WordSpan, ICanSetAttr, IExpItem
     internal override string FullText => Name + (CustomValue ? $" = {Value}" : "");
 }
 
-class InstInitSpan : WordSpan, IKeyword, IExpItem
+public class InstInitSpan : WordSpan, IKeyword, IExpItem
 {
     public static string Keyword => "new";
     public static string ItemName { get; } = "new statement";
