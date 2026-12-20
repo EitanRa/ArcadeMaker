@@ -176,7 +176,7 @@ class CountSpan : Span
 
 class EllipsisSpan() : Span(Symbol), ISymbol { public static string Symbol => "..."; }
 
-class NamespaceWordSpan : WordSpan, IKeyword
+public class NamespaceWordSpan : WordSpan, IKeyword
 {
     public static string Keyword => "namespace";
     internal string Namespace { get; }
@@ -200,7 +200,8 @@ class UsingWordSpan : WordSpan, IKeyword
 
 public class ExternClassDefSpan : WordSpan, IDefination, IKeyword, IExpItem
 {
-    public static string Keyword => "extern";
+    public const string Keyword_Const = "extern";
+    public static string Keyword => Keyword_Const;
     public static string ItemName { get; } = "extern class";
     public string Name => RefName;
     public string Namespace { get; set; }
@@ -1543,7 +1544,7 @@ public class ClassDefSpan : WordSpan, IDefination, IVarSystem, IKeyword, ICanSet
                                                                                   new Property(null, true, "name", false),
                                                                                   new Property(null, true, "values", false)]);
 
-    internal const string Const_Keyword = "class";
+    public const string Const_Keyword = "class";
     public static string Keyword => Const_Keyword;
     public static string ItemName => Const_Keyword;
     public string? Namespace { get; set; }

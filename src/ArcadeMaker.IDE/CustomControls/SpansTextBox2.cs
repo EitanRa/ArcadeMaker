@@ -954,6 +954,19 @@ namespace ArcadeMaker.IDE
 
                 return true;
             }
+            else if (keyData == (Keys.Control | Keys.Left))
+            {
+                _completionItemDescriptionOverloadIndex =
+                    Math.Max(_completionItemDescriptionOverloadIndex - 1, -1);
+                ShowCompletionItemInfo();
+                return true;
+            }
+            else if (keyData == (Keys.Control | Keys.Right))
+            {
+                _completionItemDescriptionOverloadIndex++; // if it's out of range it's fine
+                ShowCompletionItemInfo();
+                return true;
+            }
 
             else if (keyData == Keys.Right)
             {
@@ -1591,17 +1604,13 @@ namespace ArcadeMaker.IDE
         }
 
         private int suggestionSpanStart, suggestionSpanEnd;
-        internal void ShowSuggestions(AutoCompleteSuggestion[] suggestions, int start, int end)
+        internal void ShowSuggestions(AutoCompleteSuggestion[] suggestions, int start, int end, int selectionIndex)
         {
             completionBox.Items.Clear();
 
-            int matchSugIndex = -1;
-            if (end > start)
-            {
-                string span = TextRange(start, end - 1);
-                //Array.Sort(suggestions, new SuggestionsSorter(span));
-                matchSugIndex = Array.FindIndex(suggestions, s => s.DisplayText.Equals(span, StringComparison.CurrentCultureIgnoreCase));
-            }
+            if (suggestions.Length == 0)
+                HideSuggestions();
+
             completionBox.Items.AddRange(suggestions);
 
             completionBox.Visible = suggestions.Length >= 1;
@@ -1614,10 +1623,7 @@ namespace ArcadeMaker.IDE
                 loc.Y -= (completionBox.Size.Height - DisplayRectangle.Height) + (int)LineSpacing;
             completionBox.Location = loc;
 
-            if (matchSugIndex < 0)
-                completionBox.SelectedIndex = suggestions.Length != 0 ? 0 : -1;
-            else
-                completionBox.SelectedIndex = matchSugIndex;
+            completionBox.SelectedIndex = selectionIndex;
 
             suggestionSpanStart = start;
             suggestionSpanEnd = end;
@@ -1681,8 +1687,8 @@ namespace ArcadeMaker.IDE
         }
 
         private Point ToolTipShowLoc { get; set; } = new Point(-1, -1);
-        private string toolTipText = null;
-        public void ShowHint(string text, Point position, string title = null)
+        private string? toolTipText = null;
+        public void ShowHint(string text, Point position, string? title = null)
         {
             toolTip.ToolTipTitle = title;
             toolTipText = text;
@@ -1690,7 +1696,7 @@ namespace ArcadeMaker.IDE
             ToolTipShowLoc = position;
         }
 
-        public void ShowHint(string text, string title = null)
+        public void ShowHint(string text, string? title = null)
         {
             ShowHint(text, PointToClient(Cursor.Position).WithY(+(int)LineSpacing, relative: true), title);
         }
@@ -1706,18 +1712,16 @@ namespace ArcadeMaker.IDE
 
         private void toolTip_Draw(object sender, DrawToolTipEventArgs e)
         {
-            using (Pen pen = new Pen(toolTip.BackColor))
-            {
-                e.Graphics.FillRectangle(pen.Brush, e.Bounds);
-                pen.Color = toolTip.ForeColor;
-                e.Graphics.DrawRectangle(pen, e.Bounds);
-                pen.Color = Color.Black;
+            using Pen pen = new(toolTip.BackColor);
+            e.Graphics.FillRectangle(pen.Brush, e.Bounds);
+            pen.Color = toolTip.ForeColor;
+            e.Graphics.DrawRectangle(pen, e.Bounds);
+            pen.Color = Color.Black;
 
-                Rectangle textLayout = new Rectangle(5, 5, DisplayRectangle.Width - (int)maxToolTipPadding.Width, DisplayRectangle.Height - (int)maxToolTipPadding.Height);
-                e.Graphics.DrawString(toolTip.ToolTipTitle, toolTipTitleFont, pen.Brush, textLayout);
-                textLayout.Y = 15 + (int)toolTipTitleSize.Height;
-                e.Graphics.DrawString(e.ToolTipText, toolTipFont, pen.Brush, textLayout);
-            }
+            Rectangle textLayout = new(5, 5, DisplayRectangle.Width - (int)maxToolTipPadding.Width, DisplayRectangle.Height - (int)maxToolTipPadding.Height);
+            e.Graphics.DrawString(toolTip.ToolTipTitle, toolTipTitleFont, pen.Brush, textLayout);
+            textLayout.Y = 15 + (int)toolTipTitleSize.Height;
+            e.Graphics.DrawString(e.ToolTipText, toolTipFont, pen.Brush, textLayout);
         }
         private readonly Font toolTipFont = new Font(FontFamily.GenericMonospace, 8);
         private Font toolTipTitleFont => this.Font;
@@ -1747,15 +1751,31 @@ namespace ArcadeMaker.IDE
         }
 
         internal event EventHandler<CompletionItemInfoEventArgs> OnCompletionItemShowInfo;
+
+        private int _completionItemDescriptionOverloadIndex = -1;
         private void ShowCompletionItemInfo()
         {
             if (completionBox.SelectedItem is not AutoCompleteSuggestion item)
                 return;
 
+            // if overload index is out of range, reset it
+            if (_completionItemDescriptionOverloadIndex >= item.OverloadsDescriptions?.Length)
+                _completionItemDescriptionOverloadIndex = -1;
+
             toolTipText = null;
             completionToolTip.Hide(this);
 
-            var ea = new CompletionItemInfoEventArgs(item.Description, item);
+            string? desc = _completionItemDescriptionOverloadIndex < 0 || item.OverloadsDescriptions is not { Length: >= 1 } ovdescs ?
+                item.Description :
+                ovdescs[_completionItemDescriptionOverloadIndex];
+
+            if (item.OverloadsDescriptions is { Length: >= 1 })
+                // if there are overloads, write something like:
+                // Ctrl+Left <2 / 7 overloads> Ctrl+Right
+                //                                                                + 2 because it starts from -1 AND we want to show one-based index
+                desc += $"\n\nCtrl+Left <{_completionItemDescriptionOverloadIndex + 2} / {item.OverloadsDescriptions.Length + 1} overloads> Ctrl+Right";
+
+            var ea = new CompletionItemInfoEventArgs(desc, item);
             OnCompletionItemShowInfo?.Invoke(this, ea);
             if (ea.Text != null)
             {
@@ -1881,15 +1901,23 @@ namespace ArcadeMaker.IDE
 
             e.DrawBackground();
 
-            using Pen pen = new(CompletionColor);
-            using Pen typeLblPen = new(sug.LabelColor);
+            using Pen pen = new(sug.DisplayTextColor);
+            using Pen typeLblPen = new(CompletionColor);
+
+            string? overloadsLbl = sug.OverloadsDescriptions?.Length >= 1 ? $" (+{sug.OverloadsDescriptions.Length} overloads)" : null;
 
             // draw item text
             float typeLblWidth = e.Graphics.MeasureString(sug.Label, completionBox.Font).Width;
-            e.Graphics.DrawString(sug.DisplayText, completionBox.Font, pen.Brush, e.Bounds with { Width = e.Bounds.Width - (int)typeLblWidth - 5 }, new() { Trimming = StringTrimming.EllipsisCharacter });
+            float overloadsLblWidth = overloadsLbl is null ? 0 : e.Graphics.MeasureString(overloadsLbl, completionBox.Font).Width;
+            
+            e.Graphics.DrawString(sug.DisplayText, completionBox.Font, pen.Brush, e.Bounds with { Width = e.Bounds.Width - (int)typeLblWidth - (int)overloadsLblWidth - 5 }, new() { Trimming = StringTrimming.EllipsisCharacter });
+
+            // draw overloads label
+            float lblX = e.Bounds.Width - typeLblWidth - overloadsLblWidth;
+            e.Graphics.DrawString(overloadsLbl, completionBox.Font, pen.Brush, lblX, e.Bounds.Y);
 
             // draw item type label
-            float lblX = e.Bounds.Width - typeLblWidth;
+            lblX = e.Bounds.Width - typeLblWidth;
             e.Graphics.DrawString(sug.Label, completionBox.Font, typeLblPen.Brush, lblX, e.Bounds.Y);
         }
     }
@@ -1931,16 +1959,18 @@ namespace ArcadeMaker.IDE
     {
         public static class Colors
         {
-            public static Color Func  => Color.LightPink;
+            public static Color Func  => Color.HotPink;
             public static Color Prop  => Color.Brown;
             public static Color Class => Color.LightGreen;
+            public static Color Attr => Color.LemonChiffon;
         }
 
         public string DisplayText { get; init; }
         public string Text { get; init; }
         public string? Description { get; init; }
-        public Color LabelColor { get; init; }
+        public Color DisplayTextColor { get; init; } = Color.White;
         public string Label { get; init; } = "";
+        public string?[]? OverloadsDescriptions { get; init; }
 
         public AutoCompleteSuggestion(string type, string displayText, string? text = null)
         {
@@ -1950,16 +1980,18 @@ namespace ArcadeMaker.IDE
             this.Label = type;
         }
 
-        public AutoCompleteSuggestion(Core.ExpSrc.ExternEngineItem expItem)
+        public AutoCompleteSuggestion(ExternEngineItem expItem)
         {
             DisplayText = expItem.Name;
             Text = expItem.Name;
-            Description = expItem.Desc;
+            const string ModelClassName = "GameObject";
 
             if (expItem is ExternEngineFunc func)
             {
-                Label = "function";
-                LabelColor = Color.DeepPink;
+                Description =
+                    $"engine function {ExpSrc.EngineNamespace}::{(func.Static ? "" : $"{ModelClassName}.")}{func.Name}\n\n" +
+                    func.Desc;
+                DisplayTextColor = Color.DeepPink;
 
                 // add parameters info
                 DisplayText += $"({string.Join(", ", func.Params.Map(p => (p.Optional ? "[" : "") + p.Name + (p.Nullable ? "?" : "") + (p.Optional ? "]" : "")))})";
@@ -1968,12 +2000,32 @@ namespace ArcadeMaker.IDE
             }
             else if (expItem is ExternEngineProperty)
             {
-                Label = "property";
-                LabelColor = Color.IndianRed;
+                Description = $"engine property {ModelClassName}.{expItem.Name}\n\n{expItem.Desc}";
+                DisplayTextColor = Color.IndianRed;
             }
         }
 
-        public int CompareTo(AutoCompleteSuggestion other) => string.Compare(DisplayText, other.DisplayText);
+        public int CompareTo(AutoCompleteSuggestion? other) => string.Compare(DisplayText, other?.DisplayText);
+
+        public bool ContainsQuery(string q)
+        {
+            if (string.IsNullOrWhiteSpace(q))
+                return false;
+
+            // if all of the query chars exist in the display text, ordinaly, but NOT ONLY in a row - return true
+            string src = DisplayText;
+            int iOfNextQueryChar = 0;
+            foreach (char c in src)
+            {
+                if (c.EqualsIgnoreCase(q[iOfNextQueryChar]))
+                {
+                    if (++iOfNextQueryChar >= q.Length)
+                        return true;
+                }
+            }
+
+            return false;
+        }
 
         public override string ToString()
         {

@@ -297,7 +297,7 @@ namespace ArcadeMaker.Core.ExpSrc
                 {
                     var attr = methodInfo.GetCustomAttribute<EngineFuncAttribute>();
                     if (attr != null)
-                        all.Add(new ExternEngineFunc(attr.CustomName ?? methodInfo.Name.StartWithLowerCase(), XmlDocReader.GetMethodSummary(methodInfo), methodInfo));
+                        all.Add(new ExternEngineFunc(attr.CustomName ?? methodInfo.Name.StartWithLowerCase(), XmlDocReader.GetMethodSummary(methodInfo), !attr.IsNonStaticFuncOfGameObjects, methodInfo));
                 }
 
                 // properties

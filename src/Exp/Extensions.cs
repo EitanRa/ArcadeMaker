@@ -150,6 +150,22 @@ public static class Extensions
             yield return x;
     }
 
+    /// <summary>
+    /// Streams the values from <paramref name="range"/> one by one, and
+    /// then streams the values from <paramref name="collection"/> one by one.
+    /// </summary>
+    public static IEnumerable<T> PrependRange<T>(this IEnumerable<T> collection, IEnumerable<T> range)
+    {
+        ArgumentNullException.ThrowIfNull(collection);
+        ArgumentNullException.ThrowIfNull(range);
+
+        foreach (T x in range)
+            yield return x;
+
+        foreach (T x in collection)
+            yield return x;
+    }
+
     public static void ForEach<T>(this IEnumerable<T> collection, Action<T> action)
     {
         foreach (T obj in collection)

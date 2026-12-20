@@ -1,7 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
-using DocumentFormat.OpenXml.EMMA;
+using System.Text;
+using ArcadeMaker.Core.ExpSrc;
+using ArcadeMaker.IDE.Items;
 using Exp;
 using Exp.Spans;
 
@@ -10,18 +11,27 @@ namespace ArcadeMaker.IDE.Forms.Editors.Script;
 class AutoCompleteProvider
 {
     private readonly SpansTextBox2 _doc;
+    private readonly GameObject? _gameObject;
     private readonly HashSet<string> _usings = [];
 
     // all engine funcs and properties:
-    private static readonly List<AutoCompleteSuggestion> _engineSuggestions =
+    private static readonly List<AutoCompleteSuggestion> _engineStaticFuncsSuggestions =
     [..
         Core.ExpSrc.ExpSrc.AllExternFuncsAndProperties
-            .Map(extrn => new AutoCompleteSuggestion(extrn))
+            .Where(extrn => extrn is ExternEngineFunc { Static: true })
+            .Select(extrn => new AutoCompleteSuggestion(extrn)).ToArray()
+    ];
+    private static readonly List<AutoCompleteSuggestion> _engineInstMembersSuggestions =
+    [..
+        Core.ExpSrc.ExpSrc.AllExternFuncsAndProperties
+            .Where(extrn => extrn is ExternEngineProperty or ExternEngineFunc { Static: false })
+            .Select(extrn => new AutoCompleteSuggestion(extrn)).ToArray()
     ];
 
-    public AutoCompleteProvider(SpansTextBox2 document)
+    public AutoCompleteProvider(SpansTextBox2 document, GameObject? gameObject)
     {
         _doc = document;
+        _gameObject = gameObject;
     }
 
     private void UpdateUsings()
@@ -108,9 +118,9 @@ class AutoCompleteProvider
         // ns:: ...
         if (expr.Count == 2 && expr[0] is { type: SpanType.Normal } nsSpec && expr[1] is { type: SpanType.DotCom, text: NamespaceSpecificationSpan.Symbol_Const })
         {
-            return interpreter.definations
-                .Where(d => d.Namespace == nsSpec.text)
-                .Select(DefToSug);
+            return DiscludeFuncOverloads(interpreter.definations.Where(d => d.Namespace == nsSpec.text), d => false, out var funcs, true)
+                .Select(DefToSug)
+                .PrependRange(funcs);
         }
 
         // new...
@@ -182,9 +192,14 @@ class AutoCompleteProvider
                     return [];
 
                 return cls.Vars
-                    .AppendRange<INamedValue>(cls.Funcs.Where(f => f is { Static: true } and not ConstructorDefSpan))
-                    .Select(member => member is FuncDefSpan fn ? DefToSug(fn) : new AutoCompleteSuggestion(member.Name, member.Name));
-
+                    .Select(prop => new AutoCompleteSuggestion("", prop.Name)
+                    {
+                        DisplayTextColor = AutoCompleteSuggestion.Colors.Prop,
+                        Description = $"{(prop.Const ? ConstWordSpan.Keyword : SetWordSpan.Keyword)} {cls.GetExpTypeName(false)}.{prop.Name}" + // example: var std::Bar.foo
+                                      (((ICanSetAttr)prop).GetSummary() is { } sum && !string.IsNullOrWhiteSpace(sum) ? $"\n\n{sum}" : "")      //          Controls something terrible.
+                    })
+                    .PrependRange(GetOverloadsWithFewestParams(cls.Funcs.Where(f => f is { Static: true } and not ConstructorDefSpan), insertNs => false));
+                    
             EndIf:;
             }
         }
@@ -198,10 +213,13 @@ class AutoCompleteProvider
 
         query =
             // all namespaces
-            interpreter.AllNamespaces.Select(ns => new AutoCompleteSuggestion("namespace", ns))
+            interpreter.AllNamespaces
+            .Select(ns => new AutoCompleteSuggestion("", ns) { Description = NamespaceWordSpan.Keyword + ' ' + ns })
 
             // all definitions
-            .AppendRange(interpreter.definations.Select(d => DefToSug(d, d.Namespace is not null && !_usings.Contains(d.Namespace))))
+            .AppendRange(DiscludeFuncOverloads(interpreter.definations, InsertNs, out var funcs, engineStaticsOnly: _gameObject is null)
+            .Select(d => DefToSug(d, InsertNs(d))))
+            .AppendRange(funcs)
 
             // all instance members of game objects
             //.AppendRange()
@@ -210,10 +228,13 @@ class AutoCompleteProvider
             .AppendRange(Filter.Keywords.Select(kw => new AutoCompleteSuggestion("keyword", kw)));
 
         return query;
+
+        bool InsertNs(IDefination d) => d.Namespace is not null && !_usings.Contains(d.Namespace);
     }
 
     private IEnumerable<IDefination> GetUsedDefsByName(string name, Interpreter interpreter) =>
         interpreter.definations.Where(d => d.Name == name && (d.Namespace is null || _usings.Contains(d.Namespace)));
+        
 
     private static int GetSpanIndex(TextSpan[] spans, int cursor)
     {
@@ -230,27 +251,128 @@ class AutoCompleteProvider
 
     private static AutoCompleteSuggestion DefToSug(IDefination def) => DefToSug(def, false);
 
-    private static AutoCompleteSuggestion DefToSug(IDefination def, bool insertNs)
+    private static AutoCompleteSuggestion DefToSug(IDefination def, bool insertNs, string?[]? overloadsDescriptions = null)
     {
         Color col = def switch
         {
             FuncDefSpan => AutoCompleteSuggestion.Colors.Func,
-            ClassDefSpan => AutoCompleteSuggestion.Colors.Class,
+            ClassDefSpan or ExternClassDefSpan => AutoCompleteSuggestion.Colors.Class,
             _ => AutoCompleteSuggestion.Colors.Prop,
         };
 
         string title = def.Name;
         if (def is FuncDefSpan fn)
-        {
             title = fn.Name + fn.GetParamsSignature();
-        }
 
-        string? desc = (def as ICanSetAttr)?.GetSummary();
+        string? desc = def switch
+        {
+            FuncDefSpan func => GetDesc(func),
+
+            AttributeDefSpan attr => GetDesc(attr),
+
+            ClassDefSpan cls => GetDesc(cls),
+
+            ExternClassDefSpan cls => GetDesc(cls),
+
+            _ => def.GetExpTypeName(true)
+        };
 
         return new(insertNs ? (def.Namespace ?? "") : "", title, insertNs ? def.GetExpTypeName(false) : def.Name)
         {
-            LabelColor = col,
-            Description = desc
+            DisplayTextColor = col,
+            Description = desc,
+            OverloadsDescriptions = overloadsDescriptions
         };
+    }
+
+    /// <summary>Adds engine funcs (and props if !<paramref name="engineStaticsOnly"/>) to <paramref name="funcs"/>!</summary>
+    private static IEnumerable<T> DiscludeFuncOverloads<T>(IEnumerable<T> src, Func<FuncDefSpan, bool> insertNs, out IEnumerable<AutoCompleteSuggestion> funcs, bool engineStaticsOnly)
+    {
+        funcs =
+            GetOverloadsWithFewestParams(src.OfType<FuncDefSpan>().Where(f => f.Namespace != ExpSrc.EngineNamespace), insertNs)
+            .AppendRange(_engineStaticFuncsSuggestions);
+        if (!engineStaticsOnly)
+            funcs = funcs.AppendRange(_engineInstMembersSuggestions);
+
+        return src.Where(item => item is not FuncDefSpan);
+    }
+
+    /// <summary>
+    /// Returns the overload with the fewest parameters count from each group of overloads.
+    /// </summary>
+    private static IEnumerable<AutoCompleteSuggestion> GetOverloadsWithFewestParams(IEnumerable<FuncDefSpan> src, Func<FuncDefSpan, bool> insertNs)
+    {
+        foreach (var nsGroup in src.OrderBy(f => f.Args.Length).GroupBy(f => f.Namespace))
+        {
+            foreach (var _overloads in nsGroup.GroupBy(f => f.Name))
+            {
+                var overloads = _overloads.ToArray();
+                FuncDefSpan first = overloads[0];
+                yield return DefToSug(first, insertNs(first), overloads.Length == 1 ? null : overloads.TakeLast(overloads.Length - 1).Select(GetDesc).ToArray());
+            }
+        }
+    }
+
+    private static string GetDesc(FuncDefSpan func)
+    {
+        StringBuilder sb = new(FuncDefSpan.Keyword_Const + ' ' + func.GetSignature(true));
+
+        //if (func.Def?.Name is { } defname)
+        //    sb.AppendJoin(null, defname, ".");
+        //sb.AppendJoin(null, func.Name, func.GetParamsSignature());
+        if (func.GetSummary() is { } sum && !string.IsNullOrWhiteSpace(sum))
+            sb.AppendJoin(null, "\n\n", sum);
+        if (func.Args.Length >= 1)
+        {
+            sb.Append("\n\nParameters:");
+            foreach (var p in func.Args)
+            {
+                sb.AppendJoin(null, "\n   ", p.Name, p.NotNull ? "" : "?", ": ", p.GetSummary());
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    private static string GetDesc(AttributeDefSpan attr)
+    {
+        StringBuilder sb = GetDesc(attr, AttributeDefSpan.Keyword);
+
+        sb.Append("\n\n");
+        if (attr.Params.Length == 0)
+        {
+            sb.Append("This attribute is parameterless.");
+        }
+        else
+        {
+            sb.Append("Parameters:");
+            foreach (var p in attr.Params)
+                sb.Append("\n   ").Append(p.Name).Append(": ").Append(p.GetPrintableTypeName());
+        }
+
+        return sb.ToString();
+    }
+
+    private static string GetDesc(ClassDefSpan cls)
+    {
+        StringBuilder sb = GetDesc(cls, ClassDefSpan.Keyword);
+        return sb.ToString();
+    }
+
+    private static string GetDesc(ExternClassDefSpan cls)
+    {
+        StringBuilder sb = GetDesc(cls, $"{ExternClassDefSpan.Keyword_Const} {ClassDefSpan.Const_Keyword}");
+        return sb.ToString();
+    }
+
+    private static StringBuilder GetDesc(IDefination def, string prefix)
+    {
+        StringBuilder sb = new(prefix);
+
+        sb.Append(' ').Append(def.GetExpTypeName(false));
+        if ((def as ICanSetAttr)?.GetSummary() is { } sum && !string.IsNullOrWhiteSpace(sum))
+            sb.Append("\n\n").Append(sum);
+
+        return sb;
     }
 }

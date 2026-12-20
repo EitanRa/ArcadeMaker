@@ -1,26 +1,30 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Data;
+﻿using ArcadeMaker.Core.Resources.Serializeables;
+using ArcadeMaker.IDE.Debugging;
+using ArcadeMaker.IDE.Forms.Editors.Script;
+using ArcadeMaker.IDE.Items;
 using ArcadeMaker.IDE.Scripting;
 using Exp;
-using ArcadeMaker.IDE.Debugging;
-using ArcadeMaker.IDE.Items;
-using ArcadeMaker.Core.Resources.Serializeables;
-using ArcadeMaker.IDE.Forms.Editors.Script;
 using Exp.Spans;
+using System;
+using System.Collections.Generic;
+using System.Data;
+using static System.Windows.Forms.VisualStyles.VisualStyleElement;
 
 namespace ArcadeMaker.IDE
 {
     public partial class ScriptEditor : Form
     {
         private string classname = null;
-        private readonly IContainsScript obj = null;
+        private readonly IContainsScript obj;
+        private readonly GameObject? _gameObject;
 
         private List<Exp.Spans.TextSpan> Spans => scriptBox.Spans;
 
-        public ScriptEditor(IContainsScript obj, string defaultText = "", string classname = null)
+        public ScriptEditor(IContainsScript obj, string defaultText = "", string classname = null, GameObject? gameObject = null)
         {
             this.obj = obj;
+            _gameObject = gameObject;
+
             InitializeComponent();
             ShowInTaskbar = false;
             if (defaultText != null)
@@ -143,7 +147,7 @@ namespace ArcadeMaker.IDE
             textChangedTimer.Tick += textChangedTimer_Tick;
         }
 
-        private readonly System.Windows.Forms.Timer textChangedTimer = new() { Interval = 5000 };
+        private readonly System.Windows.Forms.Timer textChangedTimer = new() { Interval = 2000 };
         private void scriptBox_TextChanged(object sender, SpansTextBox2TextChangedEventArgs e)
         {
             textChangedTimer.Stop();
@@ -152,24 +156,34 @@ namespace ArcadeMaker.IDE
             // auto complete
             if (!e.BySuggestion)
             {
-                TextSpan? currSpan = scriptBox.GetSpanByCharIndex(scriptBox.SelectionStart - 1);
-
-                if (e is { Kind: not TextChangedKind.Remove })
+                const bool DEBUG =
+#if DEBUG
+                    true;
+#else
+                    false;
+#endif
+                try
                 {
-                    if (currSpan?.type == SpanType.Normal || currSpan?.text is ".")
+                    TextSpan? currSpan = scriptBox.GetSpanByCharIndex(scriptBox.SelectionStart - 1);
+
+                    if (e is { Kind: not TextChangedKind.Remove })
                     {
-                        if (currSpan.text.Length == 1 || currSpan.DocumentLocation != _lastSuggestionsTarget?.DocumentLocation)
+                        if (currSpan?.type == SpanType.Normal || currSpan?.text is ".")
                         {
-                            _lastSuggestionsTarget = currSpan;
-                            LoadSuggestions(currSpan);
+                            if (currSpan.text.Length == 1 || currSpan.DocumentLocation != _lastSuggestionsTarget?.DocumentLocation)
+                            {
+                                _lastSuggestionsTarget = currSpan;
+                                LoadSuggestions(currSpan);
+                            }
+                            ShowSuggestions(currSpan);
                         }
-                        ShowSuggestions(currSpan);
+                        else
+                            scriptBox.HideSuggestions();
                     }
-                    else
+                    else if (currSpan?.type is not SpanType.Normal)
                         scriptBox.HideSuggestions();
                 }
-                else if (currSpan?.type is not SpanType.Normal)
-                    scriptBox.HideSuggestions();
+                catch when (!DEBUG) { }
             }
         }
 
@@ -179,7 +193,7 @@ namespace ArcadeMaker.IDE
 
         private void LoadSuggestions(TextSpan? currSpan)
         {
-            _autoComplete ??= new(scriptBox);
+            _autoComplete ??= new(scriptBox, _gameObject);
 
             if (Debug.GameRunner is null)
                 return;
@@ -191,20 +205,12 @@ namespace ArcadeMaker.IDE
         {
             if (_lastSuggestions is null) return;
 
-            // get the word the caret is currently on
-            //var textSpan = scriptBox.GetSpanByCharIndex(scriptBox.SelectionStart - 1, out int spanStart);
-            //if (textSpan == null)
-            //    return;
-
             string? word = triggerSpan?.type == Exp.Spans.SpanType.Normal ? triggerSpan.text : null;
             bool isDot = triggerSpan is { type: SpanType.DotCom, text: "." };
 
             // if it's a word and not another kind of span, show the suggestions which contains this word
             if (isDot || word is not null)
             {
-                var interpreter = Debug.GameRunner?.Interpreter;
-                //var suggestions = expSuggestions.Where(sug => sug.Text.Contains(word, StringComparison.CurrentCultureIgnoreCase))
-                //    .AppendRange(interpreter is null ? [] : 
                 var sugs = _lastSuggestions;
                 int spanStart;
                 if (triggerSpan is null)
@@ -213,7 +219,17 @@ namespace ArcadeMaker.IDE
                     spanStart = triggerSpan.DocumentLocation;
                 if (spanStart > 0)
                     spanStart += isDot ? 2 : 1;
-                scriptBox.ShowSuggestions([.. sugs], spanStart, spanStart + (isDot ? 0 : triggerSpan?.text.Length) ?? 0);
+
+                AutoCompleteSuggestion[] matchingSugs = isDot ?
+                    sugs.ToArray() :
+                    sugs.Where(s => s.ContainsQuery(word!)).ToArray();
+
+                int selectionIndex =
+                    matchingSugs.Length == 0 ? -1 :
+                    isDot ? 0 :
+                    Math.Max(0, Array.FindIndex(matchingSugs, s => s.DisplayText.Equals(word!, StringComparison.OrdinalIgnoreCase)));
+
+                scriptBox.ShowSuggestions(matchingSugs, spanStart, spanStart + (isDot ? 0 : triggerSpan?.text.Length) ?? 0, selectionIndex);
             }
         }
 

@@ -1227,14 +1227,7 @@ $"Gets the name of the given enum value. You can set a different name using the 
     internal void RunOp(IOperation op)
     {
         lastOp = op;
-        try
-        {
-            op.Make();
-        }
-        catch (StackOverflowException)
-        {
-            ThrowRuntime("Operation caused a stack overflow.", RuntimeException.STACK_OVERFLOW);
-        }
+        op.Make();
     }
 }
 
