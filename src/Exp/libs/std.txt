@@ -96,7 +96,7 @@ class ArrayIterator (const arr, i)
     func getValue() => arr[i]
 }
 
-/// Represents text as a read-only sequence of UTF-16 units.
+/// Represents text as a read-only sequence of UTF-16 code units.
 /// @chars: The characters of the string.
 @Iterable
 class string (@Iterator const chars private) 
@@ -1316,7 +1316,6 @@ attribute Iterable()
 attribute StackTraceHidden()
 
 /// Marks an item as internal, indicating it is not intended for public use.
-@Internal
 attribute Internal()
 
 /// Defines whether a static or non-static member is required.

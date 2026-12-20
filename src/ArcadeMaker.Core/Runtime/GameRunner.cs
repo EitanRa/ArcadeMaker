@@ -17,9 +17,31 @@ public sealed class GameRunner<TGame> where TGame : IGame // we COULD use a non-
     public TGame Game { get; }
     public Interpreter Interpreter { get; }
 
+    public static List<IDefination> CoreDefs { get; } = [];
+    private static bool _builtCoreLibs;
+    private static readonly List<ExpError> _coreLibsErrors = [];
+
+    private static void BuildCoreLibs()
+    {
+        Interpreter interpreter = new();
+        try
+        {
+            interpreter.Build(ScriptDocument.FromCode([], "main"));
+            CoreDefs.AddRange(interpreter.definations);
+            _builtCoreLibs = true;
+        }
+        catch (BuildFailureException ex)
+        {
+            _coreLibsErrors.AddRange(ex.Errors);
+        }
+    }
+
     public GameRunner(TGame game, bool removeEmptyEvents = true, (ICanSetAttr? summarizable, DocCommentSpan? doc) customDoc = default)
     {
         ArgumentNullException.ThrowIfNull(game);
+
+        if (!_builtCoreLibs)
+            BuildCoreLibs();
 
         this.Game = game;
         game.Scripts.AddRange(ExpSrc.ExpSrc.GetScripts());
@@ -33,7 +55,15 @@ public sealed class GameRunner<TGame> where TGame : IGame // we COULD use a non-
 
         // build
         ExpError[]? eventsErrors = null;
-        Interpreter.Build(ScriptDocument.FromString("", "main.script"), game.Objects.Map(model => model.Class), game.Scripts.ToArray());
+
+        try
+        {
+            Interpreter.Build(addCoreLibs: false, ScriptDocument.FromString("", "main.script"), CoreDefs.AppendRange(game.Objects.Select(model => model.Class)), game.Scripts.ToArray());
+        }
+        catch (BuildFailureException ex)
+        {
+            throw new BuildFailureException(ex.Errors.PrependRange(_coreLibsErrors));
+        }
 
         // build instance scripts (events & room-instances' creation-codes)
         if (removeEmptyEvents)

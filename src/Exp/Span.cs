@@ -1309,10 +1309,10 @@ public class ConstructorDefSpan : FuncDefSpan, IKeyword, IExpItem
     /// Initializes the <see cref="FuncDefSpan.Args"/> collection for every auto ctor in the given interpreter instance.
     /// </summary>
     /// <param name="interpreter">The interpreter to resolve all of the auto ctors in its classes.</param>
-    internal static void ResolveAutoCtors(Interpreter interpreter)
+    internal static void ResolveAutoCtors(Interpreter interpreter, IEnumerable<IDefination> defsToIgnore)
     {
         // find all auto ctors
-        foreach (ClassDefSpan cls in interpreter.definations.OfType<ClassDefSpan>())
+        foreach (ClassDefSpan cls in interpreter.definations.Except(defsToIgnore).OfType<ClassDefSpan>())
         {
             bool alreadyFound = false;
             foreach (var func in cls.Funcs)
@@ -1357,9 +1357,9 @@ public class ConstructorDefSpan : FuncDefSpan, IKeyword, IExpItem
     /// Inserts an operation for initializing the instance's properties to the beginning of the operations
     /// list of every auto ctor OR A CTOR WHICH CONTAINS "this." PARAMETERS in the given interpreter instance.
     /// </summary>
-    internal static void OperateAutoCtors(Interpreter interpreter)
+    internal static void OperateAutoCtors(Interpreter interpreter, IEnumerable<IDefination> defsToIgnore)
     {
-        foreach (ClassDefSpan cls in interpreter.definations.OfType<ClassDefSpan>())
+        foreach (ClassDefSpan cls in interpreter.definations.Except(defsToIgnore).OfType<ClassDefSpan>())
         {
             foreach (ConstructorDefSpan ctor in cls.Funcs.OfType<ConstructorDefSpan>().Where(ctor => !ctor.Static))
             {
@@ -1411,9 +1411,9 @@ public class ConstructorDefSpan : FuncDefSpan, IKeyword, IExpItem
     /// Sets the <see cref="ArgumentSpan.NotNull"/> properties of auto ctors to <see langword="false"/>
     /// where the target property is marked with the <see cref="AttributeDefSpan.NullableArgAttr"/> attribute.
     /// </summary>
-    internal static void SetAutoCtorsParamsNullability(Interpreter interpreter)
+    internal static void SetAutoCtorsParamsNullability(Interpreter interpreter, IEnumerable<IDefination> defsToIgnore)
     {
-        foreach (ClassDefSpan cls in interpreter.definations.OfType<ClassDefSpan>())
+        foreach (ClassDefSpan cls in interpreter.definations.Except(defsToIgnore).OfType<ClassDefSpan>())
         {
             foreach (FuncDefSpan func in cls.Funcs)
             {

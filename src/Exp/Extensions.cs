@@ -326,6 +326,9 @@ public static class Extensions
 
     public static bool HasTag(this ICanSetAttr item, AttributeDefSpan attr) => item.HasTag(attr, out var _);
 
+    public static IEnumerable<T> RemoveInternals<T>(this IEnumerable<T> src) => // where T : ICanSetAttr =>
+        src.Where(v => (v as ICanSetAttr)?.HasTag(AttributeDefSpan.InternalAttr) is not true);
+
     public static string ReadLib(string fileNameWithoutExt)
     {
         var assembly = Assembly.GetExecutingAssembly();

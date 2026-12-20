@@ -1914,7 +1914,7 @@ namespace ArcadeMaker.IDE
 
             // draw overloads label
             float lblX = e.Bounds.Width - typeLblWidth - overloadsLblWidth;
-            e.Graphics.DrawString(overloadsLbl, completionBox.Font, pen.Brush, lblX, e.Bounds.Y);
+            e.Graphics.DrawString(overloadsLbl, completionBox.Font, typeLblPen.Brush, lblX, e.Bounds.Y);
 
             // draw item type label
             lblX = e.Bounds.Width - typeLblWidth;

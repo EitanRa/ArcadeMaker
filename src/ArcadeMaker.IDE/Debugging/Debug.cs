@@ -4,6 +4,7 @@ using ArcadeMaker.Core.Models;
 using ArcadeMaker.Core.Runtime;
 using ArcadeMaker.IDE.Items;
 using Exp;
+using Exp.Spans;
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -14,6 +15,8 @@ internal static class Debug
 {
     internal static GameRunner<FutileGame>? GameRunner { get; private set; }
     internal static event EventHandler<HashSet<ProjectError>>? OnDebugBuild;
+
+
     internal static bool TryBuild((GameObject? obj, Exp.Spans.DocCommentSpan? doc) extraGameObject = default)
     {
         HashSet<ProjectError> errors = [];
@@ -98,9 +101,9 @@ internal static class Debug
         }
         catch (BuildFailureException ex)
         {
-            CatchErrors(ex.Errors.Map(e => new ProjectError(e)));
+            CatchErrors(ex.Errors.Select(e => new ProjectError(e)));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (false)
         {
             System.Diagnostics.StackTrace stackTrace = new(ex, true);
             System.Diagnostics.StackFrame? frame = stackTrace.GetFrame(0);

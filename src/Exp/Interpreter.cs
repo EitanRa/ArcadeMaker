@@ -170,7 +170,7 @@ namespace Exp
         /// <summary>
         /// The currently activated <see cref="Interpreter"/> instance.
         /// </summary>
-        public static Interpreter Activated { get; private set; }
+        public static Interpreter? Activated { get; private set; }
 
         internal event EventHandler CollectDefsCompleted;
         internal bool CollectedDefs { get; private set; } = false;
@@ -191,45 +191,55 @@ namespace Exp
             this._currentVarSystem_ = this;
         }
 
-        public void Build(ScriptDocument source, IEnumerable<IDefination>? defsToImport = null, params ScriptDocument[] imports)
+        public void Build(ScriptDocument source, IEnumerable<IDefination>? defsToImport = null, params ScriptDocument[] imports) =>
+            Build(true, source, defsToImport, imports);
+
+        public void Build(bool addCoreLibs, ScriptDocument source, IEnumerable<IDefination>? defsToImport = null, params ScriptDocument[] imports)
         {
+            defsToImport ??= [];
             "build started...".Println();
             Activated = this;
             MainDoc = source;
             this.source = source.Script;
             SourceSpans = source.TextSpans;
 
+            List<ScriptDocument> importsLs = new(imports);
+
             // builtin libs
-            var importsLs = new List<ScriptDocument>(imports);
-            importsLs.Insert(0, ScriptDocument.FromString(Extensions.ReadLib("xml"), "xml.txt"));
-            //importsLs.Insert(0, ScriptDocument.FromString(Extensions.ReadLib("json"), "json.txt"));
-            importsLs.Insert(0, ScriptDocument.FromString(Extensions.ReadLib("reflection"), "reflection.txt"));
-            importsLs.Insert(0, ScriptDocument.FromString(Extensions.ReadLib("std"), "std.txt"));
-            importsLs.Insert(0, ScriptDocument.FromString(Extensions.ReadLib("web"), "web.txt"));
-            importsLs.Insert(0, ScriptDocument.FromString(Extensions.ReadLib("linq"), "linq.txt"));
+            if (addCoreLibs)
+            {
+                importsLs.AddRange(
+                [
+                    ScriptDocument.FromString(Extensions.ReadLib("xml"), "xml.txt"),
+                    ScriptDocument.FromString(Extensions.ReadLib("reflection"), "reflection.txt"),
+                    ScriptDocument.FromString(Extensions.ReadLib("std"), "std.txt"),
+                    ScriptDocument.FromString(Extensions.ReadLib("web"), "web.txt"),
+                    ScriptDocument.FromString(Extensions.ReadLib("linq"), "linq.txt")
+                ]);
+
+                definations.Add(AttributeDefSpan.ExternImplAttr);
+                definations.Add(AttributeDefSpan.ToString);
+                definations.Add(AttributeDefSpan.EqualizerAttr);
+                definations.Add(AttributeDefSpan.AllowFor);
+                definations.Add(AttributeDefSpan.AllowMultipleAttr);
+                definations.Add(AttributeDefSpan.LimitTo1InClsAttr);
+                definations.Add(AttributeDefSpan.FuncRequirementsAttr);
+                definations.Add(AttributeDefSpan.ExpectFuncAttr);
+                definations.Add(AttributeDefSpan.ReadOnlyAttr);
+                definations.Add(AttributeDefSpan.DisplayNameAttr);
+                definations.Add(AttributeDefSpan.NullableArgAttr);
+                definations.Add(AttributeDefSpan.SummaryAttr);
+                AddAllExternFuncsInAssembly(typeof(Interpreter).Assembly);
+            }
             docs.AddRange(importsLs);
             importsLs.ForEach(doc => Errors.AddRange(doc.SettingsErrors));
-
-            definations.Add(AttributeDefSpan.ExternImplAttr);
-            definations.Add(AttributeDefSpan.ToString);
-            definations.Add(AttributeDefSpan.EqualizerAttr);
-            definations.Add(AttributeDefSpan.AllowFor);
-            definations.Add(AttributeDefSpan.AllowMultipleAttr);
-            definations.Add(AttributeDefSpan.LimitTo1InClsAttr);
-            definations.Add(AttributeDefSpan.FuncRequirementsAttr);
-            definations.Add(AttributeDefSpan.ExpectFuncAttr);
-            definations.Add(AttributeDefSpan.ReadOnlyAttr);
-            definations.Add(AttributeDefSpan.DisplayNameAttr);
-            definations.Add(AttributeDefSpan.NullableArgAttr);
-            definations.Add(AttributeDefSpan.SummaryAttr);
-            definations.AddRange(defsToImport ?? []);
-            AddAllExternFuncsInAssembly(typeof(Interpreter).Assembly);
+            definations.AddRange(defsToImport);
 
             "collecting defs...".Print();
             CollectDefs(importsLs.ToArray());
             CollectDefs(); // also loads code spans
             source.Usings.AddRange(currUsings);
-            ConstructorDefSpan.ResolveAutoCtors(this);
+            ConstructorDefSpan.ResolveAutoCtors(this, defsToIgnore: defsToImport);
             CatchCoreDefinitions();
             CollectNamespaces();
 
@@ -243,10 +253,10 @@ namespace Exp
             {
                 func.Operations ??= ReadOperations(func.InnerSource, func);
             }
-            definations.OfType<FuncDefSpan>().ForEach(OperateFunc);
+            definations.Except(defsToImport).OfType<FuncDefSpan>().ForEach(OperateFunc);
 
             // operate class funcs (static & non-static) and ctors (same), and static properties initializers
-            foreach (var cls in definations.OfType<ClassDefSpan>())
+            foreach (var cls in definations.Except(defsToImport).OfType<ClassDefSpan>())
             {
                 cls.Funcs.ForEach(OperateFunc);
                 foreach (var staticProp in cls.Vars.OfType<ClassStaticVar>())
@@ -255,14 +265,14 @@ namespace Exp
                         staticPropsToInit.Add(staticProp, ReadReadingOperation(staticProp.InitValueCode));
                 }
             }
-            ConstructorDefSpan.OperateAutoCtors(this);
+            ConstructorDefSpan.OperateAutoCtors(this, defsToIgnore: defsToImport);
 
-            ResolveAttributes();
+            ResolveAttributes(defsToIgnore: defsToImport);
 
-            ConstructorDefSpan.SetAutoCtorsParamsNullability(this);
+            ConstructorDefSpan.SetAutoCtorsParamsNullability(this, defsToIgnore: defsToImport);
 
             // overrides
-            Builtins.OverridesAttribute.ApplyForAll(this);
+            Builtins.OverridesAttribute.ApplyForAll(this, defsToIgnore: defsToImport);
 
             operations = ReadOperations(null, this);
             AfterAllOperationsCreated?.Invoke(this, EventArgs.Empty);
@@ -305,10 +315,14 @@ namespace Exp
             ClassDefSpan.ExternTypeValueDef = CatchClass(STD_NAMESPACE, "ExternTypeValue");
 
             // functions
-            FuncDefSpan.ArrayIndexGetter = ClassDefSpan.ExpArrayDef.Funcs.First(f => f.Name == "get");
-            FuncDefSpan.ArrayIndexSetter = ClassDefSpan.ExpArrayDef.Funcs.First(f => f.Name == "set");
-            FuncDefSpan.ArrayIndexGetter.Name = "array.get";
-            FuncDefSpan.ArrayIndexSetter.Name = "array.set";
+            if (FuncDefSpan.ArrayIndexGetter?.DefinedAt != ClassDefSpan.ExpArrayDef)
+            {
+                const string ARR_GET = "array.get", ARR_SET = "array.set";
+                FuncDefSpan.ArrayIndexGetter = ClassDefSpan.ExpArrayDef.Funcs.First(f => f.Name is ARR_GET or "get");
+                FuncDefSpan.ArrayIndexSetter = ClassDefSpan.ExpArrayDef.Funcs.First(f => f.Name is ARR_SET or "set");
+                FuncDefSpan.ArrayIndexGetter.Name = ARR_GET;
+                FuncDefSpan.ArrayIndexSetter.Name = ARR_SET;
+            }
 
             // attributes
             AttributeDefSpan.IterableAttr = Catch<AttributeDefSpan>(STD_NAMESPACE, "Iterable");

@@ -118,9 +118,11 @@ class AutoCompleteProvider
         // ns:: ...
         if (expr.Count == 2 && expr[0] is { type: SpanType.Normal } nsSpec && expr[1] is { type: SpanType.DotCom, text: NamespaceSpecificationSpan.Symbol_Const })
         {
-            return DiscludeFuncOverloads(interpreter.definations.Where(d => d.Namespace == nsSpec.text), d => false, out var funcs, true)
-                .Select(DefToSug)
-                .PrependRange(funcs);
+            var q = DiscludeFuncOverloads(interpreter.definations.RemoveInternals().Where(d => d.Namespace == nsSpec.text), d => false, out var funcs, true)
+                .Select(DefToSug);
+            if (nsSpec.text == ExpSrc.EngineNamespace)
+                q = q.AppendRange(funcs);
+            return q;
         }
 
         // new...
@@ -139,7 +141,7 @@ class AutoCompleteProvider
             }
             
             // prepare the query
-            IEnumerable<IDefination> clsQuery = interpreter.definations
+            IEnumerable<IDefination> clsQuery = interpreter.definations.RemoveInternals()
                 .Where(d => d is ClassDefSpan or ExternClassDefSpan { IsEnum: false, IsInterface: false });
 
             // respect ns filter
@@ -191,14 +193,14 @@ class AutoCompleteProvider
                 if (clsdef is not ClassDefSpan cls)
                     return [];
 
-                return cls.Vars
+                return cls.Vars.RemoveInternals()
                     .Select(prop => new AutoCompleteSuggestion("", prop.Name)
                     {
                         DisplayTextColor = AutoCompleteSuggestion.Colors.Prop,
                         Description = $"{(prop.Const ? ConstWordSpan.Keyword : SetWordSpan.Keyword)} {cls.GetExpTypeName(false)}.{prop.Name}" + // example: var std::Bar.foo
                                       (((ICanSetAttr)prop).GetSummary() is { } sum && !string.IsNullOrWhiteSpace(sum) ? $"\n\n{sum}" : "")      //          Controls something terrible.
                     })
-                    .PrependRange(GetOverloadsWithFewestParams(cls.Funcs.Where(f => f is { Static: true } and not ConstructorDefSpan), insertNs => false));
+                    .PrependRange(GetOverloadsWithFewestParams(cls.Funcs.RemoveInternals().Where(f => f is { Static: true } and not ConstructorDefSpan), insertNs => false));
                     
             EndIf:;
             }
@@ -217,7 +219,7 @@ class AutoCompleteProvider
             .Select(ns => new AutoCompleteSuggestion("", ns) { Description = NamespaceWordSpan.Keyword + ' ' + ns })
 
             // all definitions
-            .AppendRange(DiscludeFuncOverloads(interpreter.definations, InsertNs, out var funcs, engineStaticsOnly: _gameObject is null)
+            .AppendRange(DiscludeFuncOverloads(interpreter.definations.RemoveInternals(), InsertNs, out var funcs, engineStaticsOnly: _gameObject is null)
             .Select(d => DefToSug(d, InsertNs(d))))
             .AppendRange(funcs)
 
@@ -233,9 +235,8 @@ class AutoCompleteProvider
     }
 
     private IEnumerable<IDefination> GetUsedDefsByName(string name, Interpreter interpreter) =>
-        interpreter.definations.Where(d => d.Name == name && (d.Namespace is null || _usings.Contains(d.Namespace)));
+        interpreter.definations.RemoveInternals().Where(d => d.Name == name && (d.Namespace is null || _usings.Contains(d.Namespace)));
         
-
     private static int GetSpanIndex(TextSpan[] spans, int cursor)
     {
         int i = 0, spanIndex = 0;
@@ -302,7 +303,7 @@ class AutoCompleteProvider
     /// </summary>
     private static IEnumerable<AutoCompleteSuggestion> GetOverloadsWithFewestParams(IEnumerable<FuncDefSpan> src, Func<FuncDefSpan, bool> insertNs)
     {
-        foreach (var nsGroup in src.OrderBy(f => f.Args.Length).GroupBy(f => f.Namespace))
+        foreach (var nsGroup in src.RemoveInternals().OrderBy(f => f.Args.Length).GroupBy(f => f.Namespace))
         {
             foreach (var _overloads in nsGroup.GroupBy(f => f.Name))
             {
