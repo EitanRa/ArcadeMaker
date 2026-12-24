@@ -49,6 +49,9 @@ public partial class Interpreter
                 // this way we get FuncPntr with Instance property set:
                 value = GetPointingOrFuncCallForLocalFunc(func);
 
+                if (func.Container is not null)
+                    FindParentContext<FuncDefSpan>(func.Container)?.LocalFuncs.Add(func);
+
                 // functions are created with Static = true by default
                 if (func.IsDeclaredInsideInstanceFunc(out var _))
                     func.Static = false;

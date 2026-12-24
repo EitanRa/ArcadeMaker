@@ -4,6 +4,7 @@ using System.Text;
 using ArcadeMaker.Core.ExpSrc;
 using ArcadeMaker.IDE.Items;
 using Exp;
+using Exp.Analysis;
 using Exp.Spans;
 
 namespace ArcadeMaker.IDE.Forms.Editors.Script;
@@ -67,12 +68,24 @@ class AutoCompleteProvider
         {
             TextSpan span = spans[spanIndex];
 
+
             // skip non-code spans (spaces and comments)
             if (span.type is SpanType.Comment or SpanType.MultiLineComment or SpanType.Space)
                 continue;
 
+            // arg list
+            else if (span is { type: SpanType.Brace, text: ")" })
+            {
+                if (ReadArgList(spanIndex, out int openerIndex) is { } ls)
+                    exprSpans.InsertRange(0, ls);
+                else
+                    break;
+                spanIndex = openerIndex;
+                continue;
+            }
+
             // "new" keyword -> read & break
-            if (span.type == SpanType.Normal && span.text == InstInitSpan.Keyword)
+            else if (span.type == SpanType.Normal && span.text == InstInitSpan.Keyword)
                 end = true;
 
             // dot -> read
@@ -105,6 +118,50 @@ class AutoCompleteProvider
             exprSpans.Insert(0, span);
         }
 
+        // only reads the brackets and the commas of the list, so "(1, true, null)" becomes "(,,)". returns null for endless lists.
+        List<TextSpan>? ReadArgList(int listEnd, out int openerIndex)
+        {
+            openerIndex = -1;
+            List<TextSpan> onlyBraketsAndCommas = [spans[listEnd]];
+            int openers = 1, arrayOpeners = 0;
+            bool firstArg = true;
+            for (int i = listEnd - 1; i >= 0; i--)
+            {
+                if (spans[i] is { type: SpanType.Brace, text: "(" } opener)
+                {
+                    if (--openers == 0)
+                    {
+                        openerIndex = i;
+                        onlyBraketsAndCommas.Insert(0, opener);
+                        return onlyBraketsAndCommas;
+                    }
+                }
+
+                if (firstArg && spans[i].type is not SpanType.Space and not SpanType.Comment and not SpanType.MultiLineComment)
+                {
+                    // because when 1 argument is passed there're no commas, we'll add a futile comma for the first arg
+                    firstArg = false;
+                    onlyBraketsAndCommas.Insert(0, new(-1) { type = SpanType.DotCom, text = "," });
+                }
+
+                if (spans[i] is { type: SpanType.Brace } brace)
+                {
+                    if (brace.text == ")")
+                        openers++;
+                    else if (brace.text == "]")
+                        arrayOpeners++;
+                    else if (brace.text == "[")
+                        arrayOpeners--;
+                }
+                else if (openers == 1 && arrayOpeners <= 0 && spans[i] is { type: SpanType.DotCom, text: "," } comma)
+                {
+                    onlyBraketsAndCommas.Insert(0, comma);
+                }
+            }
+
+            return null;
+        }
+
         return exprSpans;
     }
 
@@ -118,10 +175,9 @@ class AutoCompleteProvider
         // ns:: ...
         if (expr.Count == 2 && expr[0] is { type: SpanType.Normal } nsSpec && expr[1] is { type: SpanType.DotCom, text: NamespaceSpecificationSpan.Symbol_Const })
         {
-            var q = DiscludeFuncOverloads(interpreter.definations.RemoveInternals().Where(d => d.Namespace == nsSpec.text), d => false, out var funcs, true)
-                .Select(DefToSug);
-            if (nsSpec.text == ExpSrc.EngineNamespace)
-                q = q.AppendRange(funcs);
+            bool isEngineNs = nsSpec.text == ExpSrc.EngineNamespace;
+            var q = DiscludeFuncOverloads(interpreter.definations.DiscludeInternalsAndPrivates().Where(d => d.Namespace == nsSpec.text), d => false, out var funcs, isEngineNs, false)
+                .Select(DefToSug).AppendRange(funcs);
             return q;
         }
 
@@ -141,73 +197,68 @@ class AutoCompleteProvider
             }
             
             // prepare the query
-            IEnumerable<IDefination> clsQuery = interpreter.definations.RemoveInternals()
-                .Where(d => d is ClassDefSpan or ExternClassDefSpan { IsEnum: false, IsInterface: false });
-
-            // respect ns filter
+            IEnumerable<ClassDefSpan> classes = interpreter.definations
+                .OfType<ClassDefSpan>()
+                .DiscludeInternalsAndPrivates();
             if (nsFilter is not null)
-                clsQuery = clsQuery.Where(d => d.Namespace == nsFilter);
+                classes = classes.Where(c => c.Namespace == nsFilter);
+            IEnumerable<ConstructorDefSpan> ctors = classes
+                .SelectMany(cls => cls.Funcs.OfType<ConstructorDefSpan>().Where(ctor => !ctor.Static))
+                .DiscludeInternalsAndPrivates();
 
-            return clsQuery.Select(d =>
-            {
-                bool fromUnusedNs = nsFilter is null && !_usings.Contains(d.Namespace!);
-                return DefToSug(d, fromUnusedNs);
-            });
+            return GetOverloadsWithFewestParams(ctors, insertNs: ctor => nsFilter is null && ctor.Def?.Namespace is { } ns && !_usings.Contains(ns));
         }
         else
         {
-            // ClassName.x ...
+            //// ClassName.x
             if (expr[0] is { type: SpanType.Normal } i0span && expr.Last() is { type: SpanType.DotCom, text: "." })
             {
-                // parse full class name
-                string clsName;
-                if (expr.Count == 2)
-                    clsName = i0span.text;
-                else if (expr.Count == 4 && expr[1] is { type: SpanType.DotCom, text: NamespaceSpecificationSpan.Symbol_Const } && expr[2] is { type: SpanType.Normal } clsNameSpan)
-                {
-                    nsFilter = i0span.text;
-                    clsName = clsNameSpan.text;
-                }
-                else goto EndIf;
+            //    // parse full class name
+            //    string clsName;
+            //    if (expr.Count == 2)
+            //        clsName = i0span.text;
+            //    else if (expr.Count == 4 && expr[1] is { type: SpanType.DotCom, text: NamespaceSpecificationSpan.Symbol_Const } && expr[2] is { type: SpanType.Normal } clsNameSpan)
+            //    {
+            //        nsFilter = i0span.text;
+            //        clsName = clsNameSpan.text;
+            //    }
+            //    else goto EndIf;
 
-                // check if it's a known class name
-                IDefination? clsdef = null;
-                if (nsFilter is not null)
-                {
-                    clsdef = interpreter.GetDef(nsFilter, clsName);
-                }
-                else
-                {
-                    IEnumerable<IDefination> matchingDefs = GetUsedDefsByName(clsName, interpreter);
-                    int count = matchingDefs.Count();
+            //    // check if it's a known class name
+            //    IDefination? clsdef = null;
+            //    if (nsFilter is not null)
+            //    {
+            //        clsdef = interpreter.GetDef(nsFilter, clsName);
+            //    }
+            //    else
+            //    {
+            //        IEnumerable<IDefination> matchingDefs = GetUsedDefsByName(clsName, interpreter);
+            //        int count = matchingDefs.Count();
 
-                    if (count != 1)
-                    {
-                        // it is an unknown def / ambigous error, do not suggest anything
-                        return [];
-                    }
+            //        if (count != 1)
+            //        {
+            //            // it is an unknown def / ambigous error, do not suggest anything
+            //            return [];
+            //        }
 
-                    clsdef = matchingDefs.First();
-                }
+            //        clsdef = matchingDefs.First();
+            //    }
 
-                if (clsdef is not ClassDefSpan cls)
-                    return [];
+            //    if (clsdef is not ClassDefSpan cls)
+            //        return [];
 
-                return cls.Vars.RemoveInternals()
-                    .Select(prop => new AutoCompleteSuggestion("", prop.Name)
-                    {
-                        DisplayTextColor = AutoCompleteSuggestion.Colors.Prop,
-                        Description = $"{(prop.Const ? ConstWordSpan.Keyword : SetWordSpan.Keyword)} {cls.GetExpTypeName(false)}.{prop.Name}" + // example: var std::Bar.foo
-                                      (((ICanSetAttr)prop).GetSummary() is { } sum && !string.IsNullOrWhiteSpace(sum) ? $"\n\n{sum}" : "")      //          Controls something terrible.
-                    })
-                    .PrependRange(GetOverloadsWithFewestParams(cls.Funcs.RemoveInternals().Where(f => f is { Static: true } and not ConstructorDefSpan), insertNs => false));
-                    
-            EndIf:;
+            //    return cls.Vars.DiscludeInternalsAndPrivates()
+            //        .Select(p => ClassMemberToSug((IClassMember)p, cls))
+            //        .PrependRange(GetOverloadsWithFewestParams(cls.Funcs.DiscludeInternalsAndPrivates().Where(f => f is { Static: true } and not ConstructorDefSpan), insertNs => false));
+
+            //EndIf:
+                return GetSuggestionsForExpr(expr, interpreter);
             }
         }
 
         return [];
     }
+
 
     private IEnumerable<AutoCompleteSuggestion> GetSuggestionsForEmptyExpr(Interpreter interpreter)
     {
@@ -219,7 +270,7 @@ class AutoCompleteProvider
             .Select(ns => new AutoCompleteSuggestion("", ns) { Description = NamespaceWordSpan.Keyword + ' ' + ns })
 
             // all definitions
-            .AppendRange(DiscludeFuncOverloads(interpreter.definations.RemoveInternals(), InsertNs, out var funcs, engineStaticsOnly: _gameObject is null)
+            .AppendRange(DiscludeFuncOverloads(interpreter.definations.DiscludeInternalsAndPrivates(), InsertNs, out var funcs, engineStatics: _gameObject is null, engineNonStatics: true)
             .Select(d => DefToSug(d, InsertNs(d))))
             .AppendRange(funcs)
 
@@ -228,14 +279,135 @@ class AutoCompleteProvider
 
             // all keywords
             .AppendRange(Filter.Keywords.Select(kw => new AutoCompleteSuggestion("keyword", kw)));
-
         return query;
 
         bool InsertNs(IDefination d) => d.Namespace is not null && !_usings.Contains(d.Namespace);
+
+    }
+
+
+    private IEnumerable<AutoCompleteSuggestion> GetSuggestionsForExpr(List<TextSpan> expr, Interpreter interpreter)
+    {
+        int cursor = 0;
+
+        // check ns filter
+        string? nsFilter = expr.ElementAtOrDefault(1) is
+            { type: SpanType.DotCom, text: NamespaceSpecificationSpan.Symbol_Const } ?
+            expr[0].text : null;
+        if (nsFilter is not null)
+            cursor += 2;
+
+        // get first def name
+        string? nextName = expr.ElementAtOrDefault(cursor)?.text;
+        if (nextName is null)
+            return [];
+        cursor++;
+
+        IEnumerable<IClassMember> source = null!;
+        ClassDefSpan? srcCls = null;
+        bool first = true;
+
+        for (; cursor < expr.Count; cursor++)
+        {
+            int argsCount = CheckArgList();
+            bool thereIsArgList = argsCount >= 0;
+
+            if (first)
+            {
+                first = false;
+
+                IEnumerable<IDefination> usedDefsWithMatchingName = GetUsedDefsByName(nextName, interpreter);
+                if (!thereIsArgList)
+                {
+                    IEnumerable<IDefination> possibleDefs = nsFilter is null ?
+                        usedDefsWithMatchingName :
+                        interpreter.definations.Where(d => d.Namespace == nsFilter && d.Name == nextName);
+                    if (possibleDefs.Count() == 1 && possibleDefs.First() is ClassDefSpan cls)
+                    {
+                        source = GetSourceFromClass(cls, true);
+                        srcCls = cls;
+
+                        if (expr.ElementAtOrDefault(cursor) is not { type: SpanType.DotCom, text: "." })
+                            return [];
+
+                        if (++cursor >= expr.Count)
+                            goto Return;
+
+                        if (expr[cursor] is not { type: SpanType.Normal } memberName)
+                            return [];
+                        nextName = memberName.text;
+                        cursor++;
+                        argsCount = CheckArgList();
+                        thereIsArgList = argsCount >= 0;
+                    }
+                    else return [];
+                }
+                else
+                    source = usedDefsWithMatchingName.OfType<FuncDefSpan>();
+            }
+
+            IClassMember? member = source.FirstOrDefault(m => m.Name == nextName && (thereIsArgList ? (m is FuncDefSpan f && f.Args.Length == argsCount) : m is not FuncDefSpan));
+            if (member is null)
+                return [];
+
+            if (member.ProvenType is ObjectReturnValue type)
+            {
+                source = GetSourceFromClass(type.Def, statics: false);
+                srcCls = type.Def;
+            }
+            else
+            {
+                return [];
+            }
+
+            if (expr.ElementAtOrDefault(cursor) is { type: SpanType.Symbol, text: "?" })
+                cursor++;
+            if (expr.ElementAtOrDefault(cursor) is not { type: SpanType.DotCom, text: "." })
+                return [];
+            cursor++;
+            if (cursor >= expr.Count)
+                break;
+            if (expr.ElementAtOrDefault(cursor) is { type: SpanType.Normal } word)
+                nextName = word.text;
+            else
+                return [];
+        }
+
+    Return:
+        return GetOverloadsWithFewestParams(source.OfType<FuncDefSpan>(), _ => false)
+            .AppendRange(source.Where(m => m is not FuncDefSpan)
+            .DiscludeInternalsAndPrivates()
+            .Select(m => ClassMemberToSug(m, srcCls!)));
+
+        // if an arg list begins at "cursor", returns the args count & moves "cursor" to after the list closer. otherwise, returns -1.
+        int CheckArgList()
+        {
+            if (expr[cursor] is not { type: SpanType.Brace, text: "(" })
+                return -1;
+
+            int argsCount = 0;
+            for (int i = cursor + 1; i < expr.Count; i++)
+            {
+                if (expr[i] is { type: SpanType.DotCom, text: "," })
+                    argsCount++;
+                else if (expr[i] is { type: SpanType.Brace, text: ")" })
+                {
+                    cursor = i + 1;
+                    return argsCount;
+                }
+                else break;
+            }
+
+            return -1;
+        }
+
+        static IEnumerable<IClassMember> GetSourceFromClass(ClassDefSpan cls, bool statics) =>
+            (statics ? cls.Vars.OfType<IClassMember>() : cls.Props)
+            .AppendRange(cls.Funcs.Where(f => f.Static == statics && f is not ConstructorDefSpan)).DiscludeInternalsAndPrivates();
     }
 
     private IEnumerable<IDefination> GetUsedDefsByName(string name, Interpreter interpreter) =>
-        interpreter.definations.RemoveInternals().Where(d => d.Name == name && (d.Namespace is null || _usings.Contains(d.Namespace)));
+        interpreter.definations.DiscludeInternalsAndPrivates().Where(d => d.Name == name && (d.Namespace is null || _usings.Contains(d.Namespace)));
         
     private static int GetSpanIndex(TextSpan[] spans, int cursor)
     {
@@ -256,14 +428,22 @@ class AutoCompleteProvider
     {
         Color col = def switch
         {
+            ClassDefSpan or ExternClassDefSpan or ConstructorDefSpan => AutoCompleteSuggestion.Colors.Class,
             FuncDefSpan => AutoCompleteSuggestion.Colors.Func,
-            ClassDefSpan or ExternClassDefSpan => AutoCompleteSuggestion.Colors.Class,
             _ => AutoCompleteSuggestion.Colors.Prop,
         };
 
         string title = def.Name;
+        string? ns = def.Namespace, insertionText = insertNs ? def.GetExpTypeName(false) : def.Name;
         if (def is FuncDefSpan fn)
-            title = fn.Name + fn.GetParamsSignature();
+        {
+            ns = fn.Def?.Namespace;
+            var asCtor = fn as ConstructorDefSpan;
+            title = (asCtor?.Def?.Name ?? fn.Name) + fn.GetParamsSignature();
+            insertionText =
+                (insertNs && ns is not null ? ns + NamespaceSpecificationSpan.Symbol_Const : "") +
+                (asCtor?.Def?.Name ?? fn.Name);
+        }
 
         string? desc = def switch
         {
@@ -278,7 +458,7 @@ class AutoCompleteProvider
             _ => def.GetExpTypeName(true)
         };
 
-        return new(insertNs ? (def.Namespace ?? "") : "", title, insertNs ? def.GetExpTypeName(false) : def.Name)
+        return new((insertNs ? ns : null) ?? "", title, insertionText)
         {
             DisplayTextColor = col,
             Description = desc,
@@ -286,13 +466,30 @@ class AutoCompleteProvider
         };
     }
 
-    /// <summary>Adds engine funcs (and props if !<paramref name="engineStaticsOnly"/>) to <paramref name="funcs"/>!</summary>
-    private static IEnumerable<T> DiscludeFuncOverloads<T>(IEnumerable<T> src, Func<FuncDefSpan, bool> insertNs, out IEnumerable<AutoCompleteSuggestion> funcs, bool engineStaticsOnly)
+    private static AutoCompleteSuggestion ClassMemberToSug(IClassMember member, ClassDefSpan declaringClass)
+    {
+        if (member is FuncDefSpan fn)
+            return DefToSug(fn);
+
+        bool @const = (member as ClassStaticVar)?.Const ?? (member as Property)?.Const ??
+            throw new ArgumentException($"Unexpected argument type: {member?.GetType().ToString() ?? "null"}.", nameof(member));
+
+        return new("", member.Name)
+        {
+            DisplayTextColor = AutoCompleteSuggestion.Colors.Prop,
+            Description = $"{(@const ? ConstWordSpan.Keyword : SetWordSpan.Keyword)} {declaringClass.GetExpTypeName(false)}.{member.Name}" + // example: var std::Bar.foo
+                          (((ICanSetAttr)member).GetSummary() is { } sum && !string.IsNullOrWhiteSpace(sum) ? $"\n\n{sum}" : "") //                      Controls something terrible.
+        };
+    }
+
+    private static IEnumerable<T> DiscludeFuncOverloads<T>(IEnumerable<T> src, Func<FuncDefSpan, bool> insertNs, out IEnumerable<AutoCompleteSuggestion> funcs, bool engineStatics, bool engineNonStatics)
     {
         funcs =
-            GetOverloadsWithFewestParams(src.OfType<FuncDefSpan>().Where(f => f.Namespace != ExpSrc.EngineNamespace), insertNs)
-            .AppendRange(_engineStaticFuncsSuggestions);
-        if (!engineStaticsOnly)
+            GetOverloadsWithFewestParams(src.OfType<FuncDefSpan>().Where(f => f.Namespace != ExpSrc.EngineNamespace), insertNs);
+
+        if (engineStatics)
+            funcs = funcs.AppendRange(_engineStaticFuncsSuggestions);
+        if (engineNonStatics)
             funcs = funcs.AppendRange(_engineInstMembersSuggestions);
 
         return src.Where(item => item is not FuncDefSpan);
@@ -303,7 +500,7 @@ class AutoCompleteProvider
     /// </summary>
     private static IEnumerable<AutoCompleteSuggestion> GetOverloadsWithFewestParams(IEnumerable<FuncDefSpan> src, Func<FuncDefSpan, bool> insertNs)
     {
-        foreach (var nsGroup in src.RemoveInternals().OrderBy(f => f.Args.Length).GroupBy(f => f.Namespace))
+        foreach (var nsGroup in src.DiscludeInternalsAndPrivates().OrderBy(f => f.Args.Length).GroupBy(f => f.Namespace))
         {
             foreach (var _overloads in nsGroup.GroupBy(f => f.Name))
             {
@@ -316,7 +513,11 @@ class AutoCompleteProvider
 
     private static string GetDesc(FuncDefSpan func)
     {
-        StringBuilder sb = new(FuncDefSpan.Keyword_Const + ' ' + func.GetSignature(true));
+        StringBuilder sb = new();
+        if (func is ConstructorDefSpan)
+            sb.Append(func.Def!.GetExpTypeName(false) + '.' + ConstructorDefSpan.Keyword_Const + func.GetParamsSignature());
+        else
+            sb.Append(FuncDefSpan.Keyword_Const + ' ' + func.GetSignature(true));
 
         //if (func.Def?.Name is { } defname)
         //    sb.AppendJoin(null, defname, ".");

@@ -1155,9 +1155,11 @@ public class FuncDefSpan : WordSpan, IContext, IDefination, IKeyword, IClassMemb
     internal bool Return { get; set; } = false;
     internal IValue? Returns { get; set; }
     internal bool SpanItselfIsReadedAsValue { get; set; }
+    internal List<FuncDefSpan> LocalFuncs { get; } = [];
 
-    internal ClassDefSpan DefinedAt { get; }
-    public ClassDefSpan Def => DefinedAt;
+    internal ClassDefSpan? DefinedAt { get; }
+    public ClassDefSpan? Def => DefinedAt;
+    public Analysis.ReturnValueType? ProvenType { get; internal set; }
 
     public string TypeName => ItemName;
 
@@ -1263,7 +1265,7 @@ public class FuncDefSpan : WordSpan, IContext, IDefination, IKeyword, IClassMemb
     }
 
     string IDefination.FullName => FullNameWithoutParamsCount + (Args.Length == 0 ? "()" : ("(.." + Args.Length + ")"));
-    public override string ToString() => Keyword + " " + ((IDefination)this).FullName;
+    public override string ToString() => GetSignature(true);
 
     private string FullNameWithoutParamsCount =>
         (DefinedAt != null ? (DefinedAt.GetExpTypeName(false) + ".") : (Namespace == null ? "" : (Namespace + NamespaceSpecificationSpan.Symbol))) + Name;
@@ -1293,8 +1295,9 @@ public class FuncDefSpan : WordSpan, IContext, IDefination, IKeyword, IClassMemb
 
 public class ConstructorDefSpan : FuncDefSpan, IKeyword, IExpItem
 {
-    public static string Keyword => "constructor";
-    public static string ItemName { get; } = "constructor";
+    public new const string Keyword_Const = "constructor";
+    public static new string Keyword => Keyword_Const;
+    public static new string ItemName => Keyword_Const;
     public bool OverridesInit { get; init; }
     public bool Auto { get; init; }
     public ConstructorDefSpan(ArgumentSpan[] args, Span[] innerSource, ClassDefSpan definedAt, Interpreter toThrowWith) : base(definedAt == null ? null : $"{definedAt.Name}.ctor", args, innerSource, definedAt, Keyword)
@@ -1671,7 +1674,10 @@ public class InstInitSpan : WordSpan, IKeyword, IExpItem
 
 class ThisWordSpan : WordSpan, IKeyword
 {
-    public static string Keyword => "this";
+    public const string Keyword_Const = "this";
+
+    public static string Keyword => Keyword_Const;
+
     internal ThisWordSpan() : base(Keyword) { }
 }
 

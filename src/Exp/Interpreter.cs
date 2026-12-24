@@ -20,6 +20,8 @@ namespace Exp
     {
         ClassDefSpan Def { get; }
         string Name { get; }
+        bool Private { get; }
+        Analysis.ReturnValueType? ProvenType { get; }
     }
 
     public interface INamedValue
@@ -41,6 +43,7 @@ namespace Exp
         public List<Instance> AttrInfo { get; set; } = [];
         public List<Span[]> TagsCode { get; set; }
         public ClassDefSpan Def { get; set; }
+        public Analysis.ReturnValueType? ProvenType => null;
 
         public Property(ClassDefSpan def, bool cons, string name, bool prvt, Span[] initVal = null, List<Span[]> tagsCode = null)
         {
@@ -252,6 +255,7 @@ namespace Exp
             void OperateFunc(FuncDefSpan func)
             {
                 func.Operations ??= ReadOperations(func.InnerSource, func);
+                func.ProvenType = Analysis.FuncAnalysis.TryProvingReturnType(func);
             }
             definations.Except(defsToImport).OfType<FuncDefSpan>().ForEach(OperateFunc);
 
