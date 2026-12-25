@@ -1159,7 +1159,7 @@ public class FuncDefSpan : WordSpan, IContext, IDefination, IKeyword, IClassMemb
 
     internal ClassDefSpan? DefinedAt { get; }
     public ClassDefSpan? Def => DefinedAt;
-    public Analysis.ReturnValueType? ProvenType { get; internal set; }
+    public ExpTypeInfo? ProvenType { get; internal set; }
 
     public string TypeName => ItemName;
 
@@ -1575,7 +1575,7 @@ public class ClassDefSpan : WordSpan, IDefination, IVarSystem, IKeyword, ICanSet
     public List<Span[]> TagsCode { get; set; } = [];
     public List<Instance> AttrInfo { get; } = [];
 
-    internal new FuncDefSpan ToString { get; set; }
+    public new FuncDefSpan? ToString { get; set; }
     internal FuncDefSpan Equalizer { get; set; }
 
     public ClassDefSpan(string name, Property[] props, FuncDefSpan[]? funcs = null, Instance[]? attr = null) : base(Keyword)

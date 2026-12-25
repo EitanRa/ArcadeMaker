@@ -766,7 +766,7 @@ class PointingOrFuncCall(bool isOperationButNotReadingOperation, string name, IE
         int numOfParams = paramsCounter ?? argLists.FirstOrDefault()?.Length ?? -1;
         INamedValue? item =
             Known ??
-            Interpreter.Activated.GetNamedValueItem(VS, name, span, first, numOfParams);
+            Interpreter.Activated.GetNamedValueItem(true, VS, name, span, first, numOfParams);
         if (item == null)
         {
             Interpreter.Activated.ThrowRuntime(

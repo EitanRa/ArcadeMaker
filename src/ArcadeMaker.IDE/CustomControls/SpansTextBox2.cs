@@ -1960,16 +1960,29 @@ namespace ArcadeMaker.IDE
         public static class Colors
         {
             public static Color Func  => Color.HotPink;
-            public static Color Prop  => Color.Brown;
-            public static Color Class => Color.LightGreen;
-            public static Color Attr => Color.LemonChiffon;
+            public static Color Prop  => Color.OrangeRed;
+            public static Color Class => Color.SpringGreen;
+            public static Color Attr => Color.YellowGreen;
+            public static Color Keyword => Color.Yellow;
         }
 
         public string DisplayText { get; init; }
+
+        /// <summary>
+        /// When typing, the part of the <see cref="DisplayText"/> that begins at this index would not be included
+        /// for filtering. We use it for the parameter lists: the value is set to the index of the "(", so that the parameters
+        /// would not be included in the search.
+        /// </summary>
+        public int CharIndexToDiscludeTheSearchFrom { get; init; } = -1;
+
         public string Text { get; init; }
+
         public string? Description { get; init; }
+
         public Color DisplayTextColor { get; init; } = Color.White;
+
         public string Label { get; init; } = "";
+
         public string?[]? OverloadsDescriptions { get; init; }
 
         public AutoCompleteSuggestion(string type, string displayText, string? text = null)
@@ -1991,9 +2004,10 @@ namespace ArcadeMaker.IDE
                 Description =
                     $"engine function {ExpSrc.EngineNamespace}::{(func.Static ? "" : $"{ModelClassName}.")}{func.Name}\n\n" +
                     func.Desc;
-                DisplayTextColor = Color.DeepPink;
+                DisplayTextColor = Color.Pink;
 
                 // add parameters info
+                CharIndexToDiscludeTheSearchFrom = DisplayText.Length;
                 DisplayText += $"({string.Join(", ", func.Params.Map(p => (p.Optional ? "[" : "") + p.Name + (p.Nullable ? "?" : "") + (p.Optional ? "]" : "")))})";
                 if (func.Params.Length >= 1)
                     Description += "\n\nParameters:\n   " + string.Join("\n   ", func.Params.Map(p => $"{p.Name}{(p.Optional ? " [Optional]" : "")}: {p.Type} {(p.Description == null ? "" : " (" + p.Description + ")")}"));
@@ -2001,29 +2015,41 @@ namespace ArcadeMaker.IDE
             else if (expItem is ExternEngineProperty)
             {
                 Description = $"engine property {ModelClassName}.{expItem.Name}\n\n{expItem.Desc}";
-                DisplayTextColor = Color.IndianRed;
+                DisplayTextColor = Color.Orange;
             }
         }
 
         public int CompareTo(AutoCompleteSuggestion? other) => string.Compare(DisplayText, other?.DisplayText);
 
-        public bool ContainsQuery(string q)
+        public bool ContainsQuery(string q, out bool fullMatch)
         {
+            fullMatch = false;
+
             if (string.IsNullOrWhiteSpace(q))
                 return false;
 
             // if all of the query chars exist in the display text, ordinaly, but NOT ONLY in a row - return true
             string src = DisplayText;
             int iOfNextQueryChar = 0;
+            int loopCounter = -1;
+            fullMatch =
+                q.Length ==
+                (CharIndexToDiscludeTheSearchFrom < 0 ? DisplayText.Length : CharIndexToDiscludeTheSearchFrom);
             foreach (char c in src)
             {
+                if (++loopCounter == CharIndexToDiscludeTheSearchFrom)
+                    break;
+
                 if (c.EqualsIgnoreCase(q[iOfNextQueryChar]))
                 {
                     if (++iOfNextQueryChar >= q.Length)
                         return true;
                 }
+                else
+                    fullMatch = false;
             }
 
+            fullMatch = false;
             return false;
         }
 

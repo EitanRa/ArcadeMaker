@@ -417,7 +417,7 @@ public partial class Interpreter
         }
     */
 
-    internal INamedValue? GetNamedValueItem(IVarSystem vs, string name, Span span, bool first, int argsNum, string? nsSpec = null, bool throwIfFoundButItIsNotNamedValue = true)
+    internal INamedValue? GetNamedValueItem(bool runtime, IVarSystem vs, string name, Span span, bool first, int argsNum, string? nsSpec = null, bool throwIfFoundButItIsNotNamedValue = true)
     {
         List<FuncDefSpan> funcLs = [];
         if (nsSpec == null)
@@ -451,7 +451,7 @@ public partial class Interpreter
                     else if (def is INamedValue result)
                         return result;
                     else if (throwIfFoundButItIsNotNamedValue)
-                        ThrowRuntime($"A function or variable was expected, but {def.FullName} read.", RuntimeException.INVALID_SYNTAX, span);
+                        Err($"A function or variable was expected, but {def.FullName} read.", span);
                     else break;
                 }
             }
@@ -461,14 +461,28 @@ public partial class Interpreter
         if (matchFuncs.Count() > 1)
         {
             if (argsNum < 0)
-                ThrowRuntime($"More than 1 functions named '{name}' were found, specify number of parameters.", RuntimeException.INVALID_SYNTAX, span);
-            return matchFuncs.FirstOrDefault(f => f.Args.Length == argsNum) ?? ThrowRuntime<INamedValue>($"No function named '{name}' and taking {argsNum} parameters was found.", RuntimeException.INVALID_SYNTAX, span);
+                Err($"More than 1 functions named '{name}' were found, specify number of parameters.", span);
+            if (matchFuncs.FirstOrDefault(f => f.Args.Length == argsNum) is { } result)
+                return result;
+            else
+                Err($"No function named '{name}' and taking {argsNum} parameters was found.", span);
         }
         else
             return matchFuncs.FirstOrDefault();
 
-
         return null;
+
+        void Err(string msg, Span? throwing)
+        {
+            if (runtime)
+            {
+                ThrowRuntime(msg, RuntimeException.INVALID_SYNTAX, throwing);
+            }
+            else
+            {
+                Error(msg, throwing);
+            }
+        }
     }
 
     internal PointingOrFuncCall ReadPointingOrFuncCall(bool isOp, WordSpan firstWord = null, bool readValue = false) => ReadPointingOrFuncCall(out bool _, isOp, firstWord, readValue);
@@ -556,7 +570,7 @@ public partial class Interpreter
 
                 if (first == null)
                 {
-                    possibilities ??= GetNamedValueItem(vs, name, word, true, paramsCounter ?? argLists.FirstOrDefault()?.Length ?? -1, nsSpec, throwIfFoundButItIsNotNamedValue: false)?.PackAsArray(false);
+                    possibilities ??= GetNamedValueItem(false, vs, name, word, true, paramsCounter ?? argLists.FirstOrDefault()?.Length ?? -1, nsSpec, throwIfFoundButItIsNotNamedValue: false)?.PackAsArray(false);
 
                     // if it's first and it's a non static function of instance, the GetNamedValueItem(...) above won't find it bc vs is not an insatnce
                     possibilities ??= funcCtx?.DefinedAt?.Funcs.Where(f => f.Name == name && ((!f.Static) || first == null));

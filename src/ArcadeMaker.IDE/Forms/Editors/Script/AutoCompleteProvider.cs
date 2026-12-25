@@ -1,11 +1,11 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
-using ArcadeMaker.Core.ExpSrc;
+﻿using ArcadeMaker.Core.ExpSrc;
 using ArcadeMaker.IDE.Items;
 using Exp;
 using Exp.Analysis;
 using Exp.Spans;
+using System;
+using System.Collections.Generic;
+using System.Text;
 
 namespace ArcadeMaker.IDE.Forms.Editors.Script;
 
@@ -88,7 +88,21 @@ class AutoCompleteProvider
             else if (span.type == SpanType.Normal && span.text == InstInitSpan.Keyword)
                 end = true;
 
-            // dot -> read
+            // @ -> read & break
+            else if (span.type == SpanType.Tag)
+            {
+                if (!prevWasWord)
+                    break;
+                end = true;
+            }
+
+            // question mark -> read
+            else if (span is { type: SpanType.Symbol, text: "?" })
+            {
+                if (prevWasWord)
+                    break;
+            }
+
             else if (span is { type: SpanType.DotCom, text: "." })
             {
                 if (prevWasWord)
@@ -181,7 +195,7 @@ class AutoCompleteProvider
             return q;
         }
 
-        // new...
+        // new ...
         else if (expr[0] is { type: SpanType.Normal } word && word.text == InstInitSpan.Keyword)
         {
             // check for ns filter
@@ -208,9 +222,25 @@ class AutoCompleteProvider
 
             return GetOverloadsWithFewestParams(ctors, insertNs: ctor => nsFilter is null && ctor.Def?.Namespace is { } ns && !_usings.Contains(ns));
         }
+        else if (expr[0] is { type: SpanType.Tag })
+        {
+            // check for ns filter
+            if (expr.Count == 3 && expr[1].type is SpanType.Normal && expr[2] is { type: SpanType.DotCom, text: NamespaceSpecificationSpan.Symbol_Const })
+                nsFilter = expr[1].text;
+            else if (expr.Count != 1)
+                return [];
+
+            IEnumerable<AttributeDefSpan> src =
+                interpreter.definations.OfType<AttributeDefSpan>().DiscludeInternalsAndPrivates();
+
+            if (nsFilter is not null)
+                src = src.Where(a => a.Namespace == nsFilter);
+
+            return src.Select(a => DefToSug(a, nsFilter is null && a.Namespace is { } ns && !_usings.Contains(ns)));
+        }
         else
         {
-            //// ClassName.x
+            // an expression that ends with .
             if (expr[0] is { type: SpanType.Normal } i0span && expr.Last() is { type: SpanType.DotCom, text: "." })
             {
             //    // parse full class name
@@ -262,27 +292,22 @@ class AutoCompleteProvider
 
     private IEnumerable<AutoCompleteSuggestion> GetSuggestionsForEmptyExpr(Interpreter interpreter)
     {
-        IEnumerable<AutoCompleteSuggestion> query;
-
-        query =
+        return
             // all namespaces
             interpreter.AllNamespaces
             .Select(ns => new AutoCompleteSuggestion("", ns) { Description = NamespaceWordSpan.Keyword + ' ' + ns })
 
             // all definitions
-            .AppendRange(DiscludeFuncOverloads(interpreter.definations.DiscludeInternalsAndPrivates(), InsertNs, out var funcs, engineStatics: _gameObject is null, engineNonStatics: true)
+            .AppendRange(DiscludeFuncOverloads(interpreter.definations.DiscludeInternalsAndPrivates(), InsertNs, out var funcs, engineStatics: true, engineNonStatics: _gameObject is not null)
             .Select(d => DefToSug(d, InsertNs(d))))
             .AppendRange(funcs)
 
-            // all instance members of game objects
-            //.AppendRange()
-
             // all keywords
-            .AppendRange(Filter.Keywords.Select(kw => new AutoCompleteSuggestion("keyword", kw)));
-        return query;
+            .AppendRange(Filter.Keywords.Select(kw => new AutoCompleteSuggestion("keyword", kw)
+            { DisplayTextColor = AutoCompleteSuggestion.Colors.Keyword}));
+
 
         bool InsertNs(IDefination d) => d.Namespace is not null && !_usings.Contains(d.Namespace);
-
     }
 
 
@@ -303,25 +328,28 @@ class AutoCompleteProvider
             return [];
         cursor++;
 
-        IEnumerable<IClassMember> source = null!;
-        ClassDefSpan? srcCls = null;
+        IEnumerable<IClassMember> source = null!; // the source of funcs and props for the next node
+        ClassDefSpan? srcCls = null; // the class that the source was taken from. null if it's it's a top level function
         bool first = true;
 
+        // until the end of the expr, get the next source using the next name and the args count
         for (; cursor < expr.Count; cursor++)
         {
-            int argsCount = CheckArgList();
+            int argsCount = CheckArgList(); // -1 if there's no list. advances "cursor"
             bool thereIsArgList = argsCount >= 0;
 
             if (first)
             {
                 first = false;
 
-                IEnumerable<IDefination> usedDefsWithMatchingName = GetUsedDefsByName(nextName, interpreter);
+                // if it's the first node:
+                // if it's a class name, set the source to this class before continuing.
+                // if it's a top level func, set the source to all top level funcs.
+                IEnumerable<IDefination> possibleDefs = nsFilter is null ?
+                        GetUsedDefsByName(nextName, interpreter) :
+                        interpreter.definations.Where(d => d.Namespace == nsFilter && d.Name == nextName);
                 if (!thereIsArgList)
                 {
-                    IEnumerable<IDefination> possibleDefs = nsFilter is null ?
-                        usedDefsWithMatchingName :
-                        interpreter.definations.Where(d => d.Namespace == nsFilter && d.Name == nextName);
                     if (possibleDefs.Count() == 1 && possibleDefs.First() is ClassDefSpan cls)
                     {
                         source = GetSourceFromClass(cls, true);
@@ -343,14 +371,19 @@ class AutoCompleteProvider
                     else return [];
                 }
                 else
-                    source = usedDefsWithMatchingName.OfType<FuncDefSpan>();
+                    source = possibleDefs.OfType<FuncDefSpan>();
             }
 
             IClassMember? member = source.FirstOrDefault(m => m.Name == nextName && (thereIsArgList ? (m is FuncDefSpan f && f.Args.Length == argsCount) : m is not FuncDefSpan));
             if (member is null)
                 return [];
 
-            if (member.ProvenType is ObjectReturnValue type)
+            if (srcCls?.ToString == member)
+            {
+                source = GetSourceFromClass(ClassDefSpan.ExpStringDef, statics: false);
+                srcCls = ClassDefSpan.ExpStringDef;
+            }
+            else if (member.ProvenType is ObjectReturnValue type)
             {
                 source = GetSourceFromClass(type.Def, statics: false);
                 srcCls = type.Def;
@@ -379,7 +412,8 @@ class AutoCompleteProvider
             .DiscludeInternalsAndPrivates()
             .Select(m => ClassMemberToSug(m, srcCls!)));
 
-        // if an arg list begins at "cursor", returns the args count & moves "cursor" to after the list closer. otherwise, returns -1.
+        // if an arg list begins at "cursor", returns the args count & moves "cursor" to after the list closer.
+        // otherwise, returns -1
         int CheckArgList()
         {
             if (expr[cursor] is not { type: SpanType.Brace, text: "(" })
@@ -406,8 +440,10 @@ class AutoCompleteProvider
             .AppendRange(cls.Funcs.Where(f => f.Static == statics && f is not ConstructorDefSpan)).DiscludeInternalsAndPrivates();
     }
 
+    private IEnumerable<IDefination> GetUsedDefs(Interpreter interpreter) =>
+        interpreter.definations.DiscludeInternalsAndPrivates().Where(d => d.Namespace is null || _usings.Contains(d.Namespace));
     private IEnumerable<IDefination> GetUsedDefsByName(string name, Interpreter interpreter) =>
-        interpreter.definations.DiscludeInternalsAndPrivates().Where(d => d.Name == name && (d.Namespace is null || _usings.Contains(d.Namespace)));
+        GetUsedDefs(interpreter).Where(d => d.Name == name);
         
     private static int GetSpanIndex(TextSpan[] spans, int cursor)
     {
@@ -430,16 +466,20 @@ class AutoCompleteProvider
         {
             ClassDefSpan or ExternClassDefSpan or ConstructorDefSpan => AutoCompleteSuggestion.Colors.Class,
             FuncDefSpan => AutoCompleteSuggestion.Colors.Func,
+            AttributeDefSpan => AutoCompleteSuggestion.Colors.Attr,
             _ => AutoCompleteSuggestion.Colors.Prop,
         };
 
-        string title = def.Name;
+        string displayText = def.Name;
         string? ns = def.Namespace, insertionText = insertNs ? def.GetExpTypeName(false) : def.Name;
+        int paramListStart = -1;
         if (def is FuncDefSpan fn)
         {
-            ns = fn.Def?.Namespace;
+            ns = fn.Def?.Namespace ?? fn.Namespace;
             var asCtor = fn as ConstructorDefSpan;
-            title = (asCtor?.Def?.Name ?? fn.Name) + fn.GetParamsSignature();
+            displayText = (asCtor?.Def?.Name ?? fn.Name);
+            paramListStart = displayText.Length;
+            displayText += fn.GetParamsSignature();
             insertionText =
                 (insertNs && ns is not null ? ns + NamespaceSpecificationSpan.Symbol_Const : "") +
                 (asCtor?.Def?.Name ?? fn.Name);
@@ -458,11 +498,12 @@ class AutoCompleteProvider
             _ => def.GetExpTypeName(true)
         };
 
-        return new((insertNs ? ns : null) ?? "", title, insertionText)
+        return new((insertNs ? ns : null) ?? "", displayText, insertionText)
         {
             DisplayTextColor = col,
             Description = desc,
-            OverloadsDescriptions = overloadsDescriptions
+            OverloadsDescriptions = overloadsDescriptions,
+            CharIndexToDiscludeTheSearchFrom = paramListStart
         };
     }
 
@@ -506,7 +547,8 @@ class AutoCompleteProvider
             {
                 var overloads = _overloads.ToArray();
                 FuncDefSpan first = overloads[0];
-                yield return DefToSug(first, insertNs(first), overloads.Length == 1 ? null : overloads.TakeLast(overloads.Length - 1).Select(GetDesc).ToArray());
+                bool insertNsResult = insertNs(first);
+                yield return DefToSug(first, insertNsResult, overloads.Length == 1 ? null : overloads.TakeLast(overloads.Length - 1).Select(GetDesc).ToArray());
             }
         }
     }

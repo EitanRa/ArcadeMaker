@@ -162,6 +162,7 @@ namespace ArcadeMaker.IDE
 #else
                     false;
 #endif
+#pragma warning disable CS8360 // Filter expression is a constant 'false'. 
                 try
                 {
                     TextSpan? currSpan = scriptBox.GetSpanByCharIndex(scriptBox.SelectionStart - 1);
@@ -180,10 +181,19 @@ namespace ArcadeMaker.IDE
                         else
                             scriptBox.HideSuggestions();
                     }
-                    else if (currSpan?.type is not SpanType.Normal)
-                        scriptBox.HideSuggestions();
+                    else
+                    {
+                        if (currSpan?.type is SpanType.Normal)
+                            ShowSuggestions(currSpan);
+                        else
+                        {
+                            _lastSuggestions = null;
+                            scriptBox.HideSuggestions();
+                        }
+                    }
                 }
                 catch when (!DEBUG) { }
+#pragma warning restore CS8360 // Filter expression is a constant 'false'. 
             }
         }
 
@@ -220,14 +230,29 @@ namespace ArcadeMaker.IDE
                 if (spanStart > 0)
                     spanStart += isDot ? 2 : 1;
 
+                int selectionIndex = -1, i = 0;
                 AutoCompleteSuggestion[] matchingSugs = isDot ?
                     sugs.ToArray() :
-                    sugs.Where(s => s.ContainsQuery(word!)).ToArray();
+                    sugs.Where(s =>
+                    {
+                        bool contains = s.ContainsQuery(word!, out bool fullMatch);
+                        if (contains)
+                        {
+                            if (fullMatch)
+                                selectionIndex = i;
+                            i++;
+                            return true;
+                        }
+                        return false;
+                    }).ToArray();
 
-                int selectionIndex =
-                    matchingSugs.Length == 0 ? -1 :
-                    isDot ? 0 :
-                    Math.Max(0, Array.FindIndex(matchingSugs, s => s.DisplayText.Equals(word!, StringComparison.OrdinalIgnoreCase)));
+                if (matchingSugs.Length == 0)
+                {
+                    scriptBox.HideSuggestions();
+                    return;
+                }
+
+                selectionIndex = (isDot || selectionIndex < 0) ? 0 : selectionIndex;
 
                 scriptBox.ShowSuggestions(matchingSugs, spanStart, spanStart + (isDot ? 0 : triggerSpan?.text.Length) ?? 0, selectionIndex);
             }

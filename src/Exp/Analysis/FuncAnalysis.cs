@@ -6,13 +6,13 @@ namespace Exp.Analysis;
 
 static class FuncAnalysis
 {
-    public static ReturnValueType? TryProvingReturnType(FuncDefSpan func)
+    public static ExpTypeInfo? TryProvingReturnType(FuncDefSpan func)
     {
-        ReturnValueType? type = ReturnValueType.Void;
+        ExpTypeInfo? type = ExpTypeInfo.Void;
 
         var result = ScanContext(func.Operations);
 
-        return result.alwaysReturns ? type : (result.mayReturn ? null : ReturnValueType.Void);
+        return result.alwaysReturns ? type : (result.mayReturn ? null : ExpTypeInfo.Void);
 
 
         (bool mayReturn, bool alwaysReturns) ScanContext(IEnumerable<IOperation> ops)
@@ -25,10 +25,10 @@ static class FuncAnalysis
             {
                 if (op is ReturnStatement ret)
                 {
-                    var retType = TryGetExprType(func, ret.Expr, ret);
-                    if (retType != ReturnValueType.Null)
+                    var retType = ExprAnalysis.TryProvingExprType(func, ret.Expr, ret);
+                    if (retType != ExpTypeInfo.Null)
                     {
-                        if (type != ReturnValueType.Void && (retType?.Equals(type) is false))
+                        if (type != ExpTypeInfo.Void && (retType?.Equals(type) is false))
                         {
                             retType = null;
                         }
@@ -82,64 +82,15 @@ static class FuncAnalysis
         }
     }
 
-    public static ReturnValueType? TryGetExprType(FuncDefSpan? container, IReadingOperation expr, IOperation? at = null)
-    {
-        return expr switch
-        {
-            InitOperation { Def: { } cls } init => new ObjectReturnValue(cls),
-
-            ConstValueReadingOperation cnst => TypeOf(cnst.Read()),
-
-            ArrayReadingOperation or ConstArrayReadingOperation => new ObjectReturnValue(ClassDefSpan.ExpArrayDef),
-
-            OperatorResultOperation { Operator: NullCoalescingOperatorSpan } @operator => TwoOptions(@operator.Left, @operator.Right),
-
-            PointingOrFuncCall { Next: null } pntr when !pntr.ArgLists.Any() => pntr switch
-            {
-                { Name: ThisWordSpan.Keyword_Const } => container is not { Static: false, Def: not null } ? null : new ObjectReturnValue(container.Def),
-
-                { KnownPointer: { } v } when container is not null => TryProvingLocalVarType(container, v, at),
-
-                _ => null
-            },
-
-            _ => null
-        };
-
-        ReturnValueType? TwoOptions(IReadingOperation a, IReadingOperation b)
-        {
-            ReturnValueType? aresult = TryGetExprType(container, a, at), bresult = TryGetExprType(container, b, at);
-            if (aresult == ReturnValueType.Null)
-                return bresult;
-            if (bresult == ReturnValueType.Null)
-                return aresult;
-            if (aresult?.Equals(bresult) is true)
-                return aresult;
-            return null;
-        }
-
-        static ReturnValueType? TypeOf(IValue? val) => val switch
-        {
-            null => ReturnValueType.Null,
-            BoolValue => ReturnValueType.Bool,
-            CharValue => ReturnValueType.Char,
-            NumberValue => ReturnValueType.Number,
-            FuncPntr => ReturnValueType.FuncPntr,
-            Instance obj => new ObjectReturnValue(obj.def),
-            Void => ReturnValueType.Void,
-            _ => null
-        };
-    }
-
-    public static ReturnValueType? TryProvingLocalVarType(FuncDefSpan declaringFunc, Variable v, IOperation? at = null)
+    public static ExpTypeInfo? TryProvingLocalVarType(FuncDefSpan declaringFunc, Variable v, IOperation? at = null)
     {
         var declStmt = FindDeclarationStatement(declaringFunc.Operations, out var scope, out uint opIndex);
         if (declStmt is null)
             return null;
 
-        ReturnValueType? type = ReturnValueType.Null;
+        ExpTypeInfo? type = ExpTypeInfo.Null;
         if (declStmt.VarInitPairs.TryGetValue(v, out var initExpr) && initExpr is not null)
-            type = TryGetExprType(declaringFunc, initExpr, at);
+            type = ExprAnalysis.TryProvingExprType(declaringFunc, initExpr, at);
 
         if (v.Const)
             return type;
@@ -195,10 +146,10 @@ static class FuncAnalysis
                 if (assign.Operator is not SetSymbolSpan)
                     return null;
 
-                var exprType = TryGetExprType(declaringFunc, assign.Expr, op);
-                if (type != ReturnValueType.Null && (exprType?.Equals(type) is false))
+                var exprType = ExprAnalysis.TryProvingExprType(declaringFunc, assign.Expr, op);
+                if (type != ExpTypeInfo.Null && (exprType?.Equals(type) is false))
                     return null;
-                if (exprType != ReturnValueType.Null)
+                if (exprType != ExpTypeInfo.Null)
                     type = exprType;
             }
             else if (op == at)
@@ -249,38 +200,4 @@ static class FuncAnalysis
             return stmt;
         }
     }
-}
-
-public class ReturnValueType
-{
-    public static ReturnValueType Void { get; } = new();
-    public static ReturnValueType Null { get; } = new();
-    public static ReturnValueType Bool { get; } = new();
-    public static ReturnValueType Char { get; } = new();
-    public static ReturnValueType Number { get; } = new();
-    public static ReturnValueType FuncPntr { get; } = new();
-
-    protected ReturnValueType() { }
-}
-
-public sealed class ObjectReturnValue : ReturnValueType
-{
-    public ClassDefSpan Def { get; }
-
-    public ObjectReturnValue(ClassDefSpan def)
-    {
-        this.Def = def;
-    }
-
-    public override string ToString()
-    {
-        return Def.GetExpTypeName(false);
-    }
-
-    public override bool Equals(object? obj)
-    {
-        return obj is ObjectReturnValue o && o.Def == Def;
-    }
-
-    public override int GetHashCode() => Def.GetHashCode();
 }

@@ -21,7 +21,7 @@ namespace Exp
         ClassDefSpan Def { get; }
         string Name { get; }
         bool Private { get; }
-        Analysis.ReturnValueType? ProvenType { get; }
+        ExpTypeInfo? ProvenType { get; }
     }
 
     public interface INamedValue
@@ -43,7 +43,7 @@ namespace Exp
         public List<Instance> AttrInfo { get; set; } = [];
         public List<Span[]> TagsCode { get; set; }
         public ClassDefSpan Def { get; set; }
-        public Analysis.ReturnValueType? ProvenType => null;
+        public ExpTypeInfo? ProvenType => null;
 
         public Property(ClassDefSpan def, bool cons, string name, bool prvt, Span[] initVal = null, List<Span[]> tagsCode = null)
         {
@@ -807,12 +807,12 @@ namespace Exp
                 // if it's an attribute with @ExpectFunc tag(s), validate that the func name & parameters count are valid
                 if (attr == AttributeDefSpan.ExpectFuncAttr)
                 {
-                    string? funcName = args[0]?.ToString();
+                    string? funcName = args.FirstOrDefault()?.ToString();
                     if (!funcName.IsLiterallyValidName())
                         Error($"'{funcName}' is not a valid function name.", code.FirstOrDefault());
 
                     // make sure that paramsCount >= 0 and does not have a floating point
-                    double? paramsCount = args[1]?.Number;
+                    double? paramsCount = args.ElementAtOrDefault(1)?.Number;
                     if (paramsCount == null || paramsCount < 0 || paramsCount % 1 != 0)
                         Error($"{paramsCount?.ToString() ?? "NULL"} is not a valid parameters count. Must be an absolute number without floating point.");
                 }

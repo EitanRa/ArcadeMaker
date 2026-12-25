@@ -126,7 +126,7 @@ public class ClassStaticVar : Variable, IClassMember, IExpItem
     public List<Span[]> TagsCode { get; set; }
     public List<Instance> AttrInfo { get; set; } = [];
     public ClassDefSpan Def { get; set; }
-    public Analysis.ReturnValueType? ProvenType => null;
+    public ExpTypeInfo? ProvenType => null;
     internal Span[] InitValueCode { get; set; }
 
     internal ClassStaticVar(string name, IValue value, ClassDefSpan def, Span settingSpan, bool prvt = false, bool cons = false) : base(name, value, settingSpan, prvt, cons) { this.Def = def; }
